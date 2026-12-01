@@ -99,12 +99,14 @@ designed for fast-paced low-team-count matches.
   minion waves, jungle camps/buffs with aggro and leash, brush/fog of war,
   item shop/inventory, cache-native HUD with OSRS hitmarks, item and ability
   icons, overhead plates, weighted movement with bound/stomp/glide gaits,
-  first-blood and shutdown bounties, and a cache-MIDI music bed,
-  117HD Core lighting/atmosphere, HDR
+  first-blood and shutdown bounties, a TzHaar caldera with the three-phase
+  Rift Colossus and its Aegis, a Karamja jungle temple, and a cache-MIDI
+  music bed, 117HD Core lighting/atmosphere, HDR
   bloom, cache-native ground textures, fogged minimap, click-to-move +
   hold-to-steer, auto-attacks, Q, and the stage 3 interface dev screen
 - `data/maps/karamja_rift/map.json` — lanes, structures, camps, biome pockets,
-  river and wave timing
+  river, a carved caldera with the Rift Colossus, the Karamja jungle temple
+  and wave timing
 - `docs/INTERFACE_STAGE3_REVIEW.md` — the assembled interface's anchors and
   differences for the reviewer
 - `docs/reference` — archived Java-era experiments (not built)
@@ -143,6 +145,12 @@ cargo run -p rift-client -- --champion monkey
 
 # Sound effects but no music bed
 cargo run -p rift-client -- --no-music
+
+# Walk the Rift Colossus phases, drop/claim the Aegis and test the revive
+cargo run -p rift-client -- --champion monkey --demo-rosh
+
+# Stand in the TzHaar caldera (2848,3020) or the jungle temple (2790,3040)
+cargo run -p rift-client -- --champion monkey --spawn 2848 3020
 
 # Loop King Awowogei through idle, walk, turn, stop and attack animations
 cargo run -p rift-client -- --demo-anim

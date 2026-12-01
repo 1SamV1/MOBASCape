@@ -254,58 +254,66 @@ pub fn place_props(
         .collect();
     // `pocket`: Some(id) to keep inside that biome pocket, None to keep out
     // of every pocket.
-    let open = |pos: Vec3, lane_clear: f32, pocket: Option<&str>| -> bool {
-        if !world.height.contains(pos.x, pos.z) {
-            return false;
-        }
-        // Authored landmarks (statues, banners) keep a clear plaza.
-        if landmarks
-            .iter()
-            .any(|(l, r)| l.distance(Vec2::new(pos.x, pos.z)) < *r)
-        {
-            return false;
-        }
-        if world.map.distance_to_lane(pos.x, pos.z) < lane_clear * 128.0 {
-            return false;
-        }
-        if world
-            .structures
-            .iter()
-            .any(|s| s.distance(pos) < 7.0 * 128.0)
-        {
-            return false;
-        }
-        // Jungle camps keep room to fight and leash.
-        let flat = Vec2::new(pos.x, pos.z);
-        if world
-            .map
-            .camps
-            .iter()
-            .any(|c| Vec2::new(c.pos.x, c.pos.z).distance(flat) < 5.0 * 128.0)
-        {
-            return false;
-        }
-        let tx = (pos.x / 128.0).floor() as i32;
-        let ty = (pos.z / 128.0).floor() as i32;
-        let in_pocket = match pocket {
-            Some(id) => world
+    let open =
+        |pos: Vec3, lane_clear: f32, pocket: Option<&str>| -> bool {
+            if !world.height.contains(pos.x, pos.z) {
+                return false;
+            }
+            // Authored landmarks (statues, banners) keep a clear plaza.
+            if landmarks
+                .iter()
+                .any(|(l, r)| l.distance(Vec2::new(pos.x, pos.z)) < *r)
+            {
+                return false;
+            }
+            if world.map.distance_to_lane(pos.x, pos.z) < lane_clear * 128.0 {
+                return false;
+            }
+            if world
+                .structures
+                .iter()
+                .any(|s| s.distance(pos) < 7.0 * 128.0)
+            {
+                return false;
+            }
+            // Jungle camps keep room to fight and leash.
+            let flat = Vec2::new(pos.x, pos.z);
+            if world
                 .map
-                .biome_rect(id)
-                .is_some_and(|r| pos_in_rect(pos, r)),
-            None => !world.map.in_biome(tx, ty),
+                .camps
+                .iter()
+                .any(|c| Vec2::new(c.pos.x, c.pos.z).distance(flat) < 5.0 * 128.0)
+            {
+                return false;
+            }
+            // Caldera floors and rims are authored set pieces; ordinary scatter
+            // must not grow through the obsidian ring.
+            if world.map.calderas.iter().any(|c| {
+                Vec2::new(c.center.x, c.center.z).distance(flat) < (c.radius + 2.5) * 128.0
+            }) {
+                return false;
+            }
+            let tx = (pos.x / 128.0).floor() as i32;
+            let ty = (pos.z / 128.0).floor() as i32;
+            let in_pocket = match pocket {
+                Some(id) => world
+                    .map
+                    .biome_rect(id)
+                    .is_some_and(|r| pos_in_rect(pos, r)),
+                None => !world.map.in_biome(tx, ty),
+            };
+            if !in_pocket {
+                return false;
+            }
+            let (fx, fz) = (pos.x / 128.0, pos.z / 128.0);
+            if keep_clear
+                .iter()
+                .any(|r| fx >= r.0 && fx <= r.2 && fz >= r.1 && fz <= r.3)
+            {
+                return false;
+            }
+            !river.contains(&(tx - world.origin.0, ty - world.origin.1))
         };
-        if !in_pocket {
-            return false;
-        }
-        let (fx, fz) = (pos.x / 128.0, pos.z / 128.0);
-        if keep_clear
-            .iter()
-            .any(|r| fx >= r.0 && fx <= r.2 && fz >= r.1 && fz <= r.3)
-        {
-            return false;
-        }
-        !river.contains(&(tx - world.origin.0, ty - world.origin.1))
-    };
 
     let mut counts = PropCounts::default();
     for (index, place) in props.place.iter().enumerate() {
@@ -699,6 +707,40 @@ mod tests {
         assert!(props.place.iter().any(|p| p.model == 38604));
         assert!(props.place.iter().filter(|p| p.model == 37359).count() >= 6);
         assert!(props.place.iter().any(|p| p.model == 8110));
+        // The TzHaar caldera: obsidian ring, statues, the great display and
+        // lava spouts.
+        assert!(props.place.iter().filter(|p| p.model == 685).count() >= 8);
+        assert!(props.place.iter().any(|p| p.model == 9268));
+        assert!(props.place.iter().any(|p| p.model == 47540));
+        assert!(props.place.iter().any(|p| p.model == 17307));
+        assert!(props.place.iter().filter(|p| p.model == 14158).count() >= 6);
+        assert!(
+            props
+                .place
+                .iter()
+                .filter(|p| p.model == 37314 || p.model == 40187)
+                .count()
+                >= 20
+        );
+        // The Karamja jungle temple: tribal statue, monkey idol, temple
+        // walls and a vine-taken ruin.
+        assert!(props.place.iter().any(|p| p.model == 1469));
+        assert!(props.place.iter().any(|p| p.model == 4753));
+        assert!(props.place.iter().any(|p| p.model == 4134));
+        assert!(props.place.iter().any(|p| p.model == 1561));
+        let calderas: Vec<serde_json::Value> =
+            json["calderas"].as_array().expect("calderas").clone();
+        assert_eq!(calderas.len(), 1);
+        assert_eq!(calderas[0]["radius"], 9.0);
+        let rosh = json["camps"]
+            .as_array()
+            .expect("camps")
+            .iter()
+            .find(|camp| camp["rosh"] == true)
+            .expect("Rift Colossus");
+        assert_eq!(rosh["id"], "rift_caldera");
+        assert_eq!(rosh["aegis"], true);
+        assert_eq!(rosh["buff"], "riftfire");
         for pocket in [
             "dire_dark_magic",
             "dire_ogre",
@@ -731,12 +773,13 @@ mod tests {
             assert!(props.place.iter().any(|p| p.model == statue), "{statue}");
         }
         assert!(props.lines.iter().all(|l| l.block > 0 && l.gaps > 0.0));
-        // Open-country flora never blocks; pocket dressing may (trees, graves).
+        // Open-country flora never blocks; pocket dressing and authored
+        // landmark rectangles (the jungle temple ruins) may.
         assert!(
             props
                 .scatter
                 .iter()
-                .all(|s| s.count > 0 && (s.biome.is_some() || s.block == 0))
+                .all(|s| s.count > 0 && (s.biome.is_some() || s.rect.is_some() || s.block == 0))
         );
         let bridge: crate::scene::BridgeModelJson =
             serde_json::from_value(json["bridge_model"].clone()).expect("bridge model");

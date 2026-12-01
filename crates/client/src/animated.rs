@@ -197,6 +197,8 @@ pub struct AnimatedUnit {
     pub camp_buff: Option<CampBuff>,
     /// A region boss camp (bots take it as a team for the buff).
     pub camp_boss: bool,
+    /// The central Rosh-like objective (phases, Aegis, longer respawn).
+    pub camp_rosh: bool,
     /// The camp creature's name from map.json, when it has one.
     pub camp_name: Option<String>,
     pub mana: f32,
@@ -616,6 +618,9 @@ pub struct PendingImpact {
     pub duration: f32,
     pub damage: f32,
     pub team: u8,
+    /// The unit credited with the damage. `None` for hazards such as the
+    /// Rift Colossus' lava fissures.
+    pub source: Option<usize>,
     pub color: [u8; 3],
 }
 
@@ -672,10 +677,16 @@ impl TeamBuff {
             CampBuff::Swift => (1.0, 1.2, 1.0, false),
             CampBuff::SpeedDemon => (1.0, 1.4, 1.6, false),
             CampBuff::BroodVenom => (1.0, 1.0, 1.0, true),
+            CampBuff::Riftfire => (1.3, 1.15, 1.25, false),
+        };
+        let duration = if kind == CampBuff::Riftfire {
+            90.0
+        } else {
+            TEAM_BUFF_SECONDS
         };
         Self {
-            remaining: TEAM_BUFF_SECONDS,
-            duration: TEAM_BUFF_SECONDS,
+            remaining: duration,
+            duration,
             damage_mult,
             speed_mult,
             cooldown_rate,
@@ -686,7 +697,10 @@ impl TeamBuff {
 
     /// Boss buffs (one boss each) lead the HUD over the camp buffs.
     fn is_boss_buff(&self) -> bool {
-        matches!(self.kind, CampBuff::SpeedDemon | CampBuff::BroodVenom)
+        matches!(
+            self.kind,
+            CampBuff::SpeedDemon | CampBuff::BroodVenom | CampBuff::Riftfire
+        )
     }
 }
 
@@ -705,6 +719,23 @@ pub fn combine_buffs(buffs: &[TeamBuff]) -> (f32, f32, f32, bool) {
 pub fn grant_buff(buffs: &mut Vec<TeamBuff>, kind: CampBuff) {
     buffs.retain(|b| b.kind != kind);
     buffs.push(TeamBuff::of(kind));
+}
+
+/// The one-use second life the Rift Colossus drops.
+pub const AEGIS_SECONDS: f32 = 240.0;
+
+/// The Rift Colossus' live fight state. The unit itself is a neutral camp;
+/// this adds the phase thresholds and their telegraphed hazards.
+pub struct RoshState {
+    pub unit: usize,
+    pub phase: u8,
+    pub slam_timer: f32,
+    pub fissure_timer: f32,
+    /// True for the frame(s) it is dead, so the respawn can be announced.
+    was_dead: bool,
+    base_damage: f32,
+    base_interval: f32,
+    base_range: f32,
 }
 
 /// Which OSRS hitmark a floating combat number uses. The sprite and the
@@ -1040,6 +1071,14 @@ pub struct AnimatedScene {
     pub vision_origin: (i32, i32),
     /// Each team's held camp and boss buffs, several at once.
     pub team_buffs: [Vec<TeamBuff>; 2],
+    /// The central Rosh-like objective's fight state.
+    pub rosh: Option<RoshState>,
+    /// The hero holding the Aegis and its remaining seconds.
+    pub aegis: Option<(usize, f32)>,
+    /// The unclaimed Aegis on the ground: where it fell and how long it
+    /// remains. Any hero, either team, may claim or deny it.
+    pub aegis_drop: Option<(Vec3, f32)>,
+    aegis_spark: f32,
     /// Bot heroes' minds (one per bot champion unit).
     pub bots: Vec<bots::BotBrain>,
     /// When each team next ganks or takes its region boss.
@@ -1312,10 +1351,12 @@ impl AnimatedScene {
 
         for camp in &scene.map.camps {
             tracing::info!(
-                "camp: {} model {} pos {:?}",
+                "camp: {} model {} pos {:?} boss={} rosh={}",
                 camp.id,
                 camp.model_id,
-                camp.pos
+                camp.pos,
+                camp.boss,
+                camp.rosh
             );
             let mut unit = load_unit(
                 &mut assets,
@@ -1338,7 +1379,12 @@ impl AnimatedScene {
             unit.respawn_time = camp.respawn;
             unit.camp_buff = Some(camp.buff);
             unit.camp_boss = camp.boss;
+            unit.camp_rosh = camp.rosh || camp.aegis;
             unit.camp_name = camp.name.clone();
+            if !camp.attachments.is_empty() {
+                let parts = assets.merged_parts(camp.model_id, &camp.attachments)?;
+                unit.model = Arc::new(bind_parts(&parts, &unit_clips(&unit), "camp"));
+            }
             if camp.range > 300.0 {
                 unit.look = fx::look_by_name("earth_blast");
             }
@@ -1519,6 +1565,19 @@ impl AnimatedScene {
             &crate::items::shipped_thrall_npcs(),
             "thrall",
         );
+        let rosh = units.iter().position(|unit| unit.camp_rosh).map(|index| {
+            let unit = &units[index];
+            RoshState {
+                unit: index,
+                phase: 1,
+                slam_timer: 4.0,
+                fissure_timer: 2.0,
+                was_dead: false,
+                base_damage: unit.attack_damage,
+                base_interval: unit.attack_interval,
+                base_range: unit.attack_range,
+            }
+        });
         let mut animated = Self {
             units,
             player_index,
@@ -1604,6 +1663,10 @@ impl AnimatedScene {
             delivered_queue: Vec::new(),
             vision_origin: (vision_origin_x, vision_origin_y),
             team_buffs: [Vec::new(), Vec::new()],
+            rosh,
+            aegis: None,
+            aegis_drop: None,
+            aegis_spark: 0.0,
             bots: Vec::new(),
             team_plans: [bots::TeamPlan::default(); 2],
             bot_status_timer: 30.0,
@@ -1929,6 +1992,57 @@ impl AnimatedScene {
     pub fn debug_damage_player(&mut self, amount: f32) {
         let player = &mut self.units[self.player_index];
         player.health = (player.health - amount).max(1.0);
+    }
+
+    /// Dev: the position of the Rift Colossus, if the map has one.
+    pub fn debug_rosh_pos(&self) -> Option<Vec3> {
+        self.rosh
+            .as_ref()
+            .and_then(|rosh| self.units.get(rosh.unit))
+            .map(|unit| unit.pos)
+    }
+
+    /// Dev: drive the Rift Colossus into a phase by setting its health
+    /// fraction and pulling it onto the player.
+    pub fn debug_rosh_to(&mut self, fraction: f32) -> bool {
+        let Some(index) = self.rosh.as_ref().map(|rosh| rosh.unit) else {
+            return false;
+        };
+        let player = self.player_index;
+        let Some(unit) = self.units.get_mut(index) else {
+            return false;
+        };
+        unit.health = (unit.max_health * fraction.clamp(0.01, 1.0)).max(1.0);
+        unit.camp_aggro = true;
+        unit.attack_target = Some(player);
+        unit.target = None;
+        true
+    }
+
+    /// Dev: finish the Rift Colossus with the player credited, so the Aegis
+    /// drop and Riftfire path run exactly as in a match.
+    pub fn debug_kill_rosh(&mut self) -> bool {
+        let Some(index) = self.rosh.as_ref().map(|rosh| rosh.unit) else {
+            return false;
+        };
+        let player = self.player_index;
+        self.damage_unit_by(index, 1.0e9, 0, Some(player));
+        self.units[index].health <= 0.0
+    }
+
+    /// Dev: the player's aegis state / health, for the demo log.
+    pub fn debug_aegis_report(&self) -> String {
+        let health = self.units[self.player_index].health;
+        format!(
+            "hp={health:.0} aegis={:?} drop={:?}",
+            self.aegis, self.aegis_drop
+        )
+    }
+
+    /// Dev: kill the player through the real damage path (so the Aegis
+    /// second life is exercised).
+    pub fn debug_kill_player(&mut self) {
+        self.damage_unit_by(self.player_index, 1.0e9, 1, None);
     }
 
     /// Buy an item at the fountain. The client applies stats locally for the
@@ -3300,6 +3414,7 @@ impl AnimatedScene {
             duration: 0.9,
             damage,
             team: 0,
+            source: Some(self.player_index),
             color: [255, 110, 50],
         });
         self.effects.push(Effect {
@@ -3735,6 +3850,7 @@ impl AnimatedScene {
                     Some(CampBuff::Swift) => "SWIFT",
                     Some(CampBuff::SpeedDemon) => "SPEED DEMON",
                     Some(CampBuff::BroodVenom) => "BROOD VENOM",
+                    Some(CampBuff::Riftfire) => "RIFTFIRE",
                     None => "NEUTRAL",
                 };
                 format!("{buff} JUNGLE CREATURE")
@@ -3785,6 +3901,7 @@ impl AnimatedScene {
         };
         let description = match unit.kind {
             UnitKind::Player => "YOUR CHAMPION. CLICK TO TARGET, HOLD TO STEER.",
+            UnitKind::Camp if unit.camp_rosh => "THREE PHASES. DROPS THE AEGIS AND RIFTFIRE.",
             UnitKind::Camp => "CLEAR IT FOR GOLD, XP AND A TEAM BUFF.",
             UnitKind::Tower => "STANDS IN THE LANE. FALLS BEFORE THE NEXUS.",
             UnitKind::Inhibitor => "WHILE IT IS DOWN, ITS LANE SPAWNS SUPER MINIONS.",
@@ -3991,7 +4108,7 @@ impl AnimatedScene {
                 .map(|(index, _)| index)
                 .collect::<Vec<_>>();
             for index in hits {
-                self.damage_unit_by(index, impact.damage, impact.team, Some(self.player_index));
+                self.damage_unit_by(index, impact.damage, impact.team, impact.source);
             }
             self.effects.push(Effect {
                 pos: impact.pos,
@@ -4152,6 +4269,9 @@ impl AnimatedScene {
 
         self.update_strikes(dt);
         self.update_awowogei(dt, height, collision);
+        self.update_rosh(dt, height);
+        self.update_aegis(dt);
+        self.update_aegis_drop(dt);
         self.update_projectiles(dt, height);
 
         for (index, damage, team) in venom_ticks {
@@ -4638,6 +4758,321 @@ impl AnimatedScene {
         }
     }
 
+    /// The Rift Colossus: a neutral camp that changes phase at two health
+    /// thresholds and telegraphs ground hazards. The unit's normal camp AI
+    /// still handles aggro, leashing, attacks and respawn; this adds the
+    /// fight around it.
+    fn update_rosh(&mut self, dt: f32, height: &HeightGrid) {
+        let Some(state) = self.rosh.as_ref() else {
+            return;
+        };
+        let index = state.unit;
+        let mut phase = state.phase;
+        let mut was_dead = state.was_dead;
+        let mut slam_timer = state.slam_timer;
+        let mut fissure_timer = state.fissure_timer;
+        let base_damage = state.base_damage;
+        let base_interval = state.base_interval;
+        let base_range = state.base_range;
+        let Some(unit) = self.units.get(index) else {
+            return;
+        };
+        if unit.health <= 0.0 {
+            if let Some(state) = self.rosh.as_mut() {
+                state.was_dead = true;
+            }
+            return;
+        }
+        let home = unit.home;
+        let aggro = unit.camp_aggro;
+        let health_fraction = unit.health / unit.max_health.max(1.0);
+
+        if was_dead {
+            was_dead = false;
+            phase = 1;
+            slam_timer = 3.5;
+            fissure_timer = 2.0;
+            if let Some(unit) = self.units.get_mut(index) {
+                unit.attack_damage = base_damage;
+                unit.attack_interval = base_interval;
+                unit.attack_range = base_range;
+            }
+            if !self.announcement_pinned {
+                self.announcement = Some(("THE RIFT COLOSSUS HAS RISEN".to_string(), 4.0));
+            }
+            self.jingle_cues.push("objective");
+            self.emit_burst(home + Vec3::Y * 80.0, [255, 120, 40], 28, 420.0, 24.0, 1.0);
+        }
+
+        // A leashed reset heals it to full; put the phases back with the
+        // health, or the next pull would start already enraged.
+        if !aggro && health_fraction >= 0.99 && phase > 1 {
+            phase = 1;
+            slam_timer = 3.5;
+            fissure_timer = 2.0;
+            if let Some(unit) = self.units.get_mut(index) {
+                unit.attack_damage = base_damage;
+                unit.attack_interval = base_interval;
+                unit.attack_range = base_range;
+            }
+        }
+
+        // Phase two: the rock reaches out and roots the team that came to
+        // kill it. Phase three is an enrage with lava fissures.
+        if aggro && health_fraction <= 0.66 && phase < 2 {
+            phase = 2;
+            if !self.announcement_pinned {
+                self.announcement = Some(("OBSIDIAN GRASP".to_string(), 3.0));
+            }
+            let mut rooted = 0;
+            for i in 0..self.units.len() {
+                let target = &self.units[i];
+                if target.health > 0.0
+                    && target.team != 2
+                    && target.kind.is_champion()
+                    && planar_delta(target.pos, home).length() < 620.0
+                {
+                    rooted += 1;
+                }
+            }
+            for i in 0..self.units.len() {
+                let target = &mut self.units[i];
+                if target.health > 0.0
+                    && target.team != 2
+                    && target.kind.is_champion()
+                    && planar_delta(target.pos, home).length() < 620.0
+                {
+                    target.stun_timer = target.stun_timer.max(1.15);
+                }
+            }
+            self.effects.push(Effect {
+                pos: home,
+                radius: 620.0,
+                remaining: 0.8,
+                duration: 0.8,
+                color: [120, 80, 150],
+            });
+            self.emit_burst(home, [110, 70, 150], 30, 460.0, 26.0, 1.0);
+            tracing::info!("rosh: phase 2, rooted {rooted} hero(es)");
+        }
+        if aggro && health_fraction <= 0.33 && phase < 3 {
+            phase = 3;
+            if let Some(unit) = self.units.get_mut(index) {
+                unit.attack_damage = base_damage * 1.45;
+                unit.attack_interval = (base_interval * 0.72).max(0.35);
+                unit.attack_range = base_range + 80.0;
+            }
+            if !self.announcement_pinned {
+                self.announcement = Some(("INFERNO ENRAGE".to_string(), 3.0));
+            }
+            self.effects.push(Effect {
+                pos: home,
+                radius: 520.0,
+                remaining: 1.0,
+                duration: 1.0,
+                color: [255, 80, 30],
+            });
+            self.emit_burst(home, [255, 96, 30], 42, 620.0, 30.0, 1.2);
+            tracing::info!("rosh: phase 3, enraged");
+        }
+
+        if aggro {
+            slam_timer -= dt;
+            if slam_timer <= 0.0 {
+                slam_timer = if phase >= 3 { 3.4 } else { 5.2 };
+                let target = self.units[index]
+                    .attack_target
+                    .filter(|&i| self.units[i].health > 0.0)
+                    .map(|i| self.units[i].pos);
+                if let Some(at) = target {
+                    let at = Vec3::new(at.x, height.height_at(at.x, at.z), at.z);
+                    self.pending_impacts.push(PendingImpact {
+                        pos: at,
+                        radius: 235.0,
+                        delay: 1.15,
+                        duration: 1.15,
+                        damage: base_damage * 1.6,
+                        team: 2,
+                        source: None,
+                        color: [255, 100, 40],
+                    });
+                    self.effects.push(Effect {
+                        pos: at,
+                        radius: 235.0,
+                        remaining: 1.15,
+                        duration: 1.15,
+                        color: [255, 140, 50],
+                    });
+                    self.play_shared_sound("structure_fall", at);
+                }
+            }
+            if phase >= 3 {
+                fissure_timer -= dt;
+                if fissure_timer <= 0.0 {
+                    fissure_timer = 2.1;
+                    let angle = self.next_random() * std::f32::consts::TAU;
+                    let radius = 2.5 + self.next_random() * 5.5;
+                    let at = home
+                        + Vec3::new(
+                            angle.cos() * radius * 128.0,
+                            0.0,
+                            angle.sin() * radius * 128.0,
+                        );
+                    let y = height.height_at(at.x, at.z);
+                    self.pending_impacts.push(PendingImpact {
+                        pos: Vec3::new(at.x, y, at.z),
+                        radius: 90.0,
+                        delay: 1.0,
+                        duration: 1.0,
+                        damage: base_damage * 0.8,
+                        team: 2,
+                        source: None,
+                        color: [255, 70, 20],
+                    });
+                }
+            }
+        }
+
+        if let Some(state) = self.rosh.as_mut() {
+            state.phase = phase;
+            state.was_dead = was_dead;
+            state.slam_timer = slam_timer;
+            state.fissure_timer = fissure_timer;
+        }
+    }
+
+    /// The Aegis spark trail and expiry. The actual second life is handled
+    /// in the damage path, before death is credited.
+    fn update_aegis(&mut self, dt: f32) {
+        let Some((holder, remaining)) = self.aegis else {
+            return;
+        };
+        if self.units.get(holder).is_none_or(|unit| unit.health <= 0.0) {
+            self.aegis = None;
+            return;
+        }
+        let left = remaining - dt;
+        if left <= 0.0 {
+            self.aegis = None;
+            if holder == self.player_index && !self.announcement_pinned {
+                self.announcement = Some(("THE AEGIS FADES".to_string(), 2.5));
+            }
+            return;
+        }
+        self.aegis = Some((holder, left));
+        self.aegis_spark -= dt;
+        if self.aegis_spark <= 0.0 {
+            self.aegis_spark = 0.4;
+            let pos = self.units[holder].pos + Vec3::Y * 110.0;
+            self.emit_burst(pos, [255, 220, 120], 2, 46.0, 8.0, 0.5);
+        }
+    }
+
+    /// The Aegis on the ground: a gold pulse, a pickup radius, and a deny
+    /// window. Either team can take it, so the killing team has to secure
+    /// the pit rather than simply receive the reward.
+    fn update_aegis_drop(&mut self, dt: f32) {
+        let Some((pos, remaining)) = self.aegis_drop else {
+            return;
+        };
+        let left = remaining - dt;
+        if left <= 0.0 {
+            self.aegis_drop = None;
+            if !self.announcement_pinned {
+                self.announcement = Some(("THE AEGIS FADES INTO THE RIFT".to_string(), 2.5));
+            }
+            return;
+        }
+        self.aegis_drop = Some((pos, left));
+        self.aegis_spark -= dt;
+        if self.aegis_spark <= 0.0 {
+            self.aegis_spark = 0.35;
+            self.emit_burst(pos + Vec3::Y * 50.0, [255, 220, 120], 3, 60.0, 10.0, 0.6);
+            self.effects.push(Effect {
+                pos,
+                radius: 80.0,
+                remaining: 0.35,
+                duration: 0.35,
+                color: [255, 220, 120],
+            });
+        }
+        let claimed = self
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, unit)| {
+                unit.health > 0.0
+                    && (unit.kind == UnitKind::Player || unit.kind == UnitKind::BotChampion)
+                    && planar_delta(unit.pos, pos).length() <= 120.0 + unit.body_radius
+            })
+            .min_by(|(_, a), (_, b)| {
+                planar_delta(a.pos, pos)
+                    .length()
+                    .total_cmp(&planar_delta(b.pos, pos).length())
+            })
+            .map(|(index, _)| index);
+        if let Some(holder) = claimed {
+            self.aegis = Some((holder, AEGIS_SECONDS));
+            self.aegis_drop = None;
+            let name = if holder == self.player_index {
+                self.champion_name.clone()
+            } else {
+                self.bot_of(holder)
+                    .map(|bot| bot.name.clone())
+                    .unwrap_or_else(|| "A HERO".to_string())
+            };
+            self.kill_feed
+                .push((format!("{name} CLAIMED THE AEGIS"), 10.0));
+            if !self.announcement_pinned {
+                self.announcement = Some((format!("{name} CLAIMED THE AEGIS"), 4.0));
+            }
+            self.jingle_cues.push("shutdown");
+            self.emit_burst(pos + Vec3::Y * 90.0, [255, 230, 140], 24, 300.0, 18.0, 0.9);
+        }
+    }
+
+    /// burst and a heal hitmark, and skip the death path entirely.
+    fn revive_with_aegis(&mut self, index: usize) {
+        self.aegis = None;
+        let (heal, pos, team) = {
+            let unit = &mut self.units[index];
+            let heal = (unit.max_health * 0.5).max(1.0);
+            unit.health = heal;
+            unit.mana = (unit.max_mana * 0.5).max(0.0);
+            unit.shield = 0.0;
+            unit.shield_timer = 0.0;
+            unit.death_anim = 0.0;
+            unit.dead_timer = 0.0;
+            unit.stun_timer = 0.0;
+            unit.hit_flash = 0.35;
+            unit.moving = false;
+            unit.attack_target = None;
+            unit.attack_pending = false;
+            unit.attack_windup_timer = 0.0;
+            unit.action = None;
+            unit.path.clear();
+            unit.path_index = 0;
+            (heal, unit.pos, unit.team)
+        };
+        self.push_hitsplat(index, heal, HitsplatKind::Heal, None);
+        self.effects.push(Effect {
+            pos,
+            radius: 260.0,
+            remaining: 0.9,
+            duration: 0.9,
+            color: [255, 220, 110],
+        });
+        self.emit_burst(pos + Vec3::Y * 80.0, [255, 220, 110], 34, 380.0, 22.0, 1.0);
+        self.add_decal(pos, 90.0, [110, 90, 40], 2.0);
+        if team == self.units[self.player_index].team && !self.announcement_pinned {
+            self.announcement = Some(("AEGIS OF THE RIFT SHATTERS".to_string(), 3.0));
+        }
+        if !self.jingle_cues.contains(&"shutdown") {
+            self.jingle_cues.push("shutdown");
+        }
+        tracing::info!("aegis: hero {index} returned with {heal:.0} health");
+    }
+
     fn find_camp_target(&self, index: usize) -> Option<usize> {
         let camp = &self.units[index];
         let mut best: Option<(usize, f32)> = None;
@@ -5093,6 +5528,11 @@ impl AnimatedScene {
             }
             return;
         }
+        // The Aegis is a second life: no death, no kill credit, no respawn.
+        if target_kind.is_champion() && self.aegis.is_some_and(|(holder, _)| holder == index) {
+            self.revive_with_aegis(index);
+            return;
+        }
         if target_kind.is_champion() || target_kind.is_structure() {
             let name = |i: usize| {
                 self.bot_of(i)
@@ -5217,6 +5657,8 @@ impl AnimatedScene {
                 unit.path_index = 0;
             }
             UnitKind::Camp => {
+                let rosh = self.units[index].camp_rosh;
+                let pos = self.units[index].pos;
                 let unit = &mut self.units[index];
                 unit.dead_timer = respawn_time;
                 unit.camp_aggro = false;
@@ -5224,6 +5666,17 @@ impl AnimatedScene {
                 unit.target = None;
                 unit.path.clear();
                 unit.path_index = 0;
+                if rosh {
+                    self.aegis_drop = Some((pos, 45.0));
+                    if !self.announcement_pinned {
+                        self.announcement =
+                            Some(("TZKAL-ZUK FALLS. THE AEGIS DROPS".to_string(), 5.0));
+                    }
+                    self.kill_feed
+                        .push(("AEGIS OF THE RIFT DROPS".to_string(), 10.0));
+                    self.jingle_cues.push("objective");
+                    self.play_shared_sound("structure_fall", pos);
+                }
                 if let Some(kind) = camp_buff
                     && attacker_team < 2
                 {
@@ -5419,6 +5872,9 @@ impl AnimatedScene {
     /// (a different figure each kill, from a counter, so runs repeat).
     fn kill_reward(&mut self, victim: usize, kind: UnitKind) -> (f32, u32) {
         let (xp, gold) = reward_for(kind);
+        if kind == UnitKind::Camp && self.units[victim].camp_rosh {
+            return (xp + 200.0, gold.saturating_add(ROSH_BOUNTY));
+        }
         if kind == UnitKind::Camp && self.units[victim].camp_boss {
             let gold = boss_gold(self.boss_kills);
             self.boss_kills += 1;
@@ -6115,6 +6571,7 @@ impl AnimatedScene {
                 respawn_time: 0.0,
                 camp_buff: None,
                 camp_boss: false,
+                camp_rosh: false,
                 camp_name: None,
                 mana: 0.0,
                 max_mana: 0.0,
@@ -6229,6 +6686,17 @@ impl AnimatedScene {
             radius: 800.0,
             intensity: 0.35,
         });
+        if let Some(rosh) = self.rosh.as_ref()
+            && let Some(unit) = self.units.get(rosh.unit)
+            && unit.health > 0.0
+        {
+            lights.push(SceneLight {
+                pos: unit.home + Vec3::Y * 80.0,
+                color: [1.0, 0.28, 0.06],
+                radius: 1_700.0,
+                intensity: 0.5 + rosh.phase as f32 * 0.18,
+            });
+        }
         for effect in &self.effects {
             let color = [
                 effect.color[0] as f32 / 255.0,
@@ -7288,6 +7756,8 @@ fn reward_for(kind: UnitKind) -> (f32, u32) {
 
 /// The first hero kill of the match pays this much extra to the killer.
 const FIRST_BLOOD_GOLD: u32 = 100;
+/// The Rift Colossus pays this much on top of a normal camp's last-hit gold.
+const ROSH_BOUNTY: u32 = 250;
 
 /// A region boss's last-hit gold, 275 to 325: the `n`th boss kill of the
 /// match steps through the range in a scrambled order.
@@ -7585,6 +8055,7 @@ fn build_unit(
         respawn_time: 0.0,
         camp_buff: None,
         camp_boss: false,
+        camp_rosh: false,
         camp_name: None,
         mana: 0.0,
         max_mana: 0.0,
@@ -8323,9 +8794,14 @@ mod tests {
     fn boss_buffs_parse_from_the_map_and_read_by_name() {
         assert_eq!(CampBuff::parse("speed_demon"), Some(CampBuff::SpeedDemon));
         assert_eq!(CampBuff::parse("Brood_Venom"), Some(CampBuff::BroodVenom));
+        assert_eq!(CampBuff::parse("riftfire"), Some(CampBuff::Riftfire));
         assert_eq!(CampBuff::parse("might"), Some(CampBuff::Might));
         assert_eq!(CampBuff::parse("nope"), None);
         assert_eq!(CampBuff::SpeedDemon.name(), "Speed Demon");
+        let riftfire = TeamBuff::of(CampBuff::Riftfire);
+        assert_eq!(riftfire.duration, 90.0);
+        assert_eq!(riftfire.damage_mult, 1.3);
+        assert!(riftfire.is_boss_buff());
         // Brood Venom grows with the hero: 6 a second at level 1, 42 at 25.
         assert_eq!(BROOD_VENOM_BASE, 6.0);
         assert_eq!(BROOD_VENOM_BASE + BROOD_VENOM_PER_LEVEL * 24.0, 42.0);

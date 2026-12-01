@@ -1,7 +1,50 @@
 # Status
 
-Last updated: music, gaits and the comeback valve,
+Last updated: the Rift Colossus, its caldera and the jungle temple,
 2026-12-01.
+
+## 2026-12-01 — The Rift Colossus, a TzHaar caldera and Karamja jungle ruins
+
+- **Central Rosh-like objective.** `TzKal-Zuk, the Rift Colossus` (cache NPC
+  7706, models 33011 + 41444, idle 7564) stands in a new carved caldera at
+  map tile 2848,3020. It is a neutral `rosh: true` camp with 3600 health and
+  a 5-minute respawn; it is not on either team's side.
+- **Three phases.** At 66% health it roots nearby heroes with Obsidian
+  Grasp. At 33% it enrages (+45% damage, faster attacks, longer reach) and
+  spawns telegraphed lava fissures inside the pit. Every 5.2 s it slams the
+  current target with a 1.15 s ground telegraph (3.4 s when enraged). The
+  phase resets when the boss leashes home, not only when it respawns.
+- **Aegis of the Rift.** On death the boss drops the Aegis on the floor for
+  45 s. Any hero, either team, can claim or deny it by walking within 120
+  units. The holder gets one second life: half health and mana in place, a
+  gold burst and a heal hitmark, with no death, kill credit or respawn. The
+  Aegis fades after 240 s.
+- **Riftfire.** Killing the Rift Colossus grants its team **Riftfire** for
+  90 s: +30% damage, +15% movement speed and +25% cooldown recovery. It is a
+  boss buff, so it leads the HUD buff line. The last hit also pays an extra
+  250 gold and 200 XP.
+- **The caldera.** A new `calderas` map field carves a walkable basalt bowl
+  with a raised lip, tints the ash and hot inner floor, and keeps ordinary
+  prop scatter out. The rim is dressed with 20 cache boulders, TzHaar statues
+  and flags, the TzHaar-Ket-Rak display, lava spouts, flat cache lava pools
+  and volcanic gardens. A warm static light makes the pit read at distance.
+- **Karamja jungle temple.** A ruined temple at map tile 2790,3040: a 9x9
+  cracked stone floor, tribal statue, monkey idol, temple door, columns,
+  walls, vines, totem poles and scattered ruins. Every model is from the
+  pinned cache.
+- **Bots contest it.** The two team planners prefer the living Rift Colossus
+  over their side bosses, then fall back to the region bosses while it is
+  dead. A live 20x bot run reached phase 2 and phase 3 and logged the rooted
+  hero count.
+- **Checked.** `cargo test -p rift-client`: 262 passed, 4 ignored, 0 failed.
+  `--demo-rosh` drove phases 2 and 3, killed the Colossus, saw the Aegis drop
+  (45 s), claimed it, and revived the player from a lethal hit at 709/1418
+  health with the Aegis consumed. A screenshot at the pit shows the obsidian
+  ring, ash floor, lava pools and the Colossus plate. Not yet checked by a
+  person in a full 5v5, and the first balance pass on its health and phase
+  damage is still to come.
+- Map format: [MAP_FORMAT.md](MAP_FORMAT.md). Design notes:
+  [MOBA_DESIGN_NOTES.md](MOBA_DESIGN_NOTES.md).
 
 ## 2026-12-01 — Music, gaits, a low swoop and a comeback valve
 
@@ -38,7 +81,7 @@ Last updated: music, gaits and the comeback valve,
 - **New ambient wildlife.** 14 cache monkeys (NPC 1038, model 3004) and 12
   cache parrots (NPC 1827, model 15833) now wander the green ground off the
   lanes. Both are neutral scenery: no plates, health or targeting.
-- **Checked.** `cargo test -p rift-client`: 261 passed, 4 ignored, 0 failed;
+- **Checked.** `cargo test -p rift-client`: 262 passed, 4 ignored, 0 failed;
   `cargo test -p rift-cache`: 70 passed. The pinned-cache music test renders
   Karamja Jam audibly (peak well above the silence floor). A live
   `--demo-awowogei` run shows the king casting Q/E/R/W and travelling about

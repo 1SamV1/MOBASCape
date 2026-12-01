@@ -403,6 +403,33 @@ struct StructureJson {
     aggro: f32,
 }
 
+/// A carved volcanic bowl: walkable depression plus a raised rim.
+#[derive(Debug, Clone, Copy, Deserialize)]
+struct CalderaJson {
+    center: [f32; 2],
+    radius: f32,
+    #[serde(default = "default_caldera_depth")]
+    depth: f32,
+    #[serde(default = "default_caldera_rim")]
+    rim: f32,
+}
+
+fn default_caldera_depth() -> f32 {
+    220.0
+}
+
+fn default_caldera_rim() -> f32 {
+    38.0
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CalderaSpec {
+    pub center: Vec3,
+    pub radius: f32,
+    pub depth: f32,
+    pub rim: f32,
+}
+
 /// A biome pocket: a rectangle of a real OSRS region transplanted into the
 /// map so each side of the rift has its own scenery and ground palette.
 #[derive(Debug, Clone, Deserialize)]
@@ -536,6 +563,10 @@ struct MapJson {
     brush: Vec<[f32; 4]>,
     #[serde(default)]
     biomes: Vec<BiomeJson>,
+    /// Carved volcanic bowls. Each is a walkable depression with a raised
+    /// rim; the rift caldera holds the Rosh-like objective.
+    #[serde(default)]
+    calderas: Vec<CalderaJson>,
     #[serde(default)]
     river: Option<RiverJson>,
     #[serde(default)]
@@ -681,6 +712,9 @@ pub enum CampBuff {
     SpeedDemon,
     /// Sarachnis (Vampire Swamp): the team's basic attacks envenom.
     BroodVenom,
+    /// The Rift Colossus (caldera): the team's damage rises and cooldowns
+    /// recover, for longer than a camp buff.
+    Riftfire,
 }
 
 impl CampBuff {
@@ -691,6 +725,7 @@ impl CampBuff {
             "swift" => Some(Self::Swift),
             "speed_demon" => Some(Self::SpeedDemon),
             "brood_venom" => Some(Self::BroodVenom),
+            "riftfire" => Some(Self::Riftfire),
             _ => None,
         }
     }
@@ -702,6 +737,7 @@ impl CampBuff {
             Self::Swift => "Swift",
             Self::SpeedDemon => "Speed Demon",
             Self::BroodVenom => "Brood Venom",
+            Self::Riftfire => "Riftfire",
         }
     }
 
@@ -712,6 +748,7 @@ impl CampBuff {
             Self::Swift => [90, 220, 255],
             Self::SpeedDemon => [255, 90, 200],
             Self::BroodVenom => [120, 230, 70],
+            Self::Riftfire => [255, 120, 40],
         }
     }
 }
@@ -742,6 +779,17 @@ struct CampJson {
     /// A region boss (bots take it as a team for the buff).
     #[serde(default)]
     boss: bool,
+    /// Extra cache models rendered with the same pose (for example the
+    /// Inferno shield on the Rift Colossus).
+    #[serde(default)]
+    attachments: Vec<u32>,
+    /// The Rosh-like central objective. Its fight runs in phases and it
+    /// drops the Aegis on death.
+    #[serde(default)]
+    rosh: bool,
+    /// Drops the Aegis of the Rift on death.
+    #[serde(default)]
+    aegis: bool,
     /// The creature's name (its cache NPC name), for the objectives panel
     /// and the hover tooltip.
     #[serde(default)]
@@ -753,6 +801,7 @@ pub struct CampSpawn {
     pub id: String,
     pub pos: Vec3,
     pub model_id: u32,
+    pub attachments: Vec<u32>,
     pub idle_sequence: Option<u32>,
     pub walk_sequence: Option<u32>,
     pub health: f32,
@@ -766,6 +815,8 @@ pub struct CampSpawn {
     pub aggro: f32,
     pub leash: f32,
     pub boss: bool,
+    pub rosh: bool,
+    pub aegis: bool,
     pub name: Option<String>,
 }
 
@@ -805,6 +856,7 @@ pub struct MapLayout {
     pub camps: Vec<CampSpawn>,
     pub brush: Vec<(f32, f32, f32, f32)>,
     pub biomes: Vec<BiomePocket>,
+    pub calderas: Vec<CalderaSpec>,
     pub river: Option<RiverSpec>,
     pub castle: Option<CastleSpec>,
     /// Authored player spawn tile, if any.
@@ -1120,6 +1172,7 @@ impl MapLayout {
                 id: camp.id.clone(),
                 pos: world_of(camp.tile),
                 model_id: camp.model,
+                attachments: camp.attachments.clone(),
                 idle_sequence: camp.idle,
                 walk_sequence: camp.walk,
                 health: camp.health,
@@ -1140,6 +1193,8 @@ impl MapLayout {
                 aggro: camp.aggro,
                 leash: camp.leash,
                 boss: camp.boss,
+                rosh: camp.rosh,
+                aegis: camp.aegis,
                 name: camp.name.clone(),
             })
             .collect();
@@ -1272,6 +1327,21 @@ impl MapLayout {
             occupied.push(structure.pos);
         }
 
+        let calderas = map
+            .calderas
+            .iter()
+            .map(|caldera| CalderaSpec {
+                center: Vec3::new(
+                    (caldera.center[0] + 0.5) * 128.0,
+                    0.0,
+                    (caldera.center[1] + 0.5) * 128.0,
+                ),
+                radius: caldera.radius.max(1.0),
+                depth: caldera.depth.abs(),
+                rim: caldera.rim.abs(),
+            })
+            .collect();
+
         Ok(Self {
             name: map.name,
             lanes,
@@ -1279,6 +1349,7 @@ impl MapLayout {
             camps,
             brush,
             biomes,
+            calderas,
             river,
             castle,
             spawn: map.spawn.map(|s| (s[0], s[1])),
@@ -1740,6 +1811,42 @@ pub fn build(
         }
     }
 
+    // Calderas are basalt bowls, not green jungle. Tint the authored ash
+    // floor and a hot inner lip before the colour field is smoothed, so the
+    // transition reads as cooled lava rather than a flat green hole.
+    for caldera in &map.calderas {
+        let cx = caldera.center.x / 128.0 - origin_tile_x as f32;
+        let cz = caldera.center.z / 128.0 - origin_tile_y as f32;
+        let radius = caldera.radius;
+        for gy in 0..size {
+            for gx in 0..size {
+                let dx = gx as f32 + 0.5 - cx;
+                let dz = gy as f32 + 0.5 - cz;
+                let distance = (dx * dx + dz * dz).sqrt();
+                if distance > radius + 2.0 {
+                    continue;
+                }
+                let inside = smoothstep(radius + 2.0, radius - 1.0, distance);
+                let hot = smoothstep(radius * 0.62, radius * 0.15, distance);
+                let idx = gy * size + gx;
+                let ash = [66.0, 54.0, 52.0];
+                let lava = [132.0, 58.0, 38.0];
+                let target = [
+                    ash[0] * (1.0 - hot) + lava[0] * hot,
+                    ash[1] * (1.0 - hot) + lava[1] * hot,
+                    ash[2] * (1.0 - hot) + lava[2] * hot,
+                ];
+                for k in 0..3 {
+                    colors[idx][k] = (colors[idx][k] as f32 * (1.0 - inside) + target[k] * inside)
+                        .clamp(0.0, 255.0) as u8;
+                }
+                if inside > 0.45 {
+                    tile_overlay[idx] = 0;
+                }
+            }
+        }
+    }
+
     // Pockets are in; reclaim cache sea and pocket ponds as land before the
     // authored river is carved.
     reclaim_sea(
@@ -1855,6 +1962,7 @@ pub fn build(
         origin_tile_y,
         &water_mask,
         map.castle.as_ref(),
+        &map.calderas,
     );
     flatten_bases(
         &mut heights,
@@ -4178,6 +4286,7 @@ fn sculpt_terrain(
     origin_tile_y: i32,
     water: &[f32],
     castle: Option<&CastleSpec>,
+    calderas: &[CalderaSpec],
 ) {
     // The playable floor should be calm. The reference map reads as flat,
     // readable fields with elevation concentrated in terraces and cliffs
@@ -4204,6 +4313,25 @@ fn sculpt_terrain(
             let swell = (value_noise(wx * 0.00011 + 13.1, wz * 0.00011 + 7.7) - 0.5) * 150.0
                 + (value_noise(wx * 0.00042 + 31.0, wz * 0.00042 + 7.0) - 0.5) * 34.0;
             heights[i] = heights[i] * (1.0 - settle) + (floor + swell) * settle;
+
+            // Volcanic calderas are a bowl with a low raised lip. The bowl
+            // is walkable; the rim reads as high ground and keeps ordinary
+            // scatter out (props check the same spec).
+            for caldera in calderas {
+                let dx = wx - caldera.center.x;
+                let dz = wz - caldera.center.z;
+                let distance = (dx * dx + dz * dz).sqrt() / 128.0;
+                if distance > caldera.radius + 2.5 {
+                    continue;
+                }
+                let inside = (distance / caldera.radius).clamp(0.0, 1.0);
+                let bowl = (1.0 - inside * inside).max(0.0).powf(1.35);
+                heights[i] -= caldera.depth * bowl;
+                let rim = ((distance - caldera.radius) / 1.8).abs();
+                if rim < 1.0 {
+                    heights[i] += caldera.rim * (1.0 - rim).powi(2);
+                }
+            }
         }
     }
     relax_heights(heights, size, water, 1);
@@ -4230,6 +4358,10 @@ fn plateau_clearance(map: &MapLayout, wx: f32, wz: f32) -> f32 {
     for camp in &map.camps {
         let d = ((camp.pos.x - wx).powi(2) + (camp.pos.z - wz).powi(2)).sqrt() / 128.0;
         clear *= smoothstep(5.0, 10.0, d);
+    }
+    for caldera in &map.calderas {
+        let d = ((caldera.center.x - wx).powi(2) + (caldera.center.z - wz).powi(2)).sqrt() / 128.0;
+        clear *= smoothstep(caldera.radius + 1.0, caldera.radius + 6.0, d);
     }
     if let Some(castle) = &map.castle {
         let (x0, z0, x1, z1) = castle.bounds;
@@ -6030,6 +6162,28 @@ mod tests {
     }
 
     #[test]
+    fn a_caldera_carves_a_walkable_bowl_and_raises_its_lip() {
+        let size = 64;
+        let mut heights = vec![500.0f32; size * size];
+        let water = vec![0.0f32; size * size];
+        let caldera = CalderaSpec {
+            center: Vec3::new(32.5 * 128.0, 0.0, 32.5 * 128.0),
+            radius: 8.0,
+            depth: 130.0,
+            rim: 28.0,
+        };
+        sculpt_terrain(&mut heights, size, 0, 0, &water, None, &[caldera]);
+        let center = heights[32 * size + 32];
+        let lip = heights[32 * size + 40];
+        assert!(center < 500.0 - 100.0, "center {center}");
+        assert!(lip > 500.0, "lip {lip}");
+        // The same call twice leaves the same bowl.
+        let mut again = vec![500.0f32; size * size];
+        sculpt_terrain(&mut again, size, 0, 0, &water, None, &[caldera]);
+        assert_eq!(heights, again);
+    }
+
+    #[test]
     fn bilinear_samples_the_water_grid_corners_and_center() {
         let values = [0.0, 1.0, 2.0, 3.0];
         assert_eq!(bilinear(&values, 2, 0.0, 0.0), 0.0);
@@ -6057,9 +6211,9 @@ mod tests {
         heights[20 * size + 20] = -37.0;
 
         let mut first = heights.clone();
-        sculpt_terrain(&mut first, size, 0, 0, &water, None);
+        sculpt_terrain(&mut first, size, 0, 0, &water, None, &[]);
         let mut second = heights.clone();
-        sculpt_terrain(&mut second, size, 0, 0, &water, None);
+        sculpt_terrain(&mut second, size, 0, 0, &water, None, &[]);
         assert_eq!(first, second);
         assert_eq!(first[20 * size + 20], -37.0);
 
@@ -6090,8 +6244,8 @@ mod tests {
             };
         }
         let mut flat = vec![0.0f32; size * size];
-        sculpt_terrain(&mut bumpy, size, 0, 0, &water, None);
-        sculpt_terrain(&mut flat, size, 0, 0, &water, None);
+        sculpt_terrain(&mut bumpy, size, 0, 0, &water, None, &[]);
+        sculpt_terrain(&mut flat, size, 0, 0, &water, None, &[]);
         // The relaxation leaves the outermost ring alone; judge the inside.
         let worst = (2..size - 2)
             .flat_map(|y| (2..size - 2).map(move |x| y * size + x))

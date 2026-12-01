@@ -35,6 +35,12 @@ bytes, images, models, sounds or music are committed.
 - **Ambient life sells the world.** Non-combat creatures give the eye motion
   to read scale, biome and mood without adding a rule. They must never be
   targetable, damageable or show plates.
+- **A central objective is a place, not a loot pinata.** Roshan works because
+  the pit is a known, warded, high-ground fight near the river, the respawn is
+  uncertain enough to force vision, and the Aegis changes the next fight and
+  can be denied on the floor. (Dota 2 map/Roshan guides, 2026; League's Baron
+  and objective-bounty design.) The map layout and reward are as important as
+  the boss's stats.
 
 ## What this pass changed
 
@@ -125,6 +131,34 @@ The source tracks and names are from the pinned cache's music list. Only the
 ids and names are authored in the repo; the audio itself is read from the
 cache.
 
+## The Rosh-like objective
+
+Dota's Roshan is not just a big creep. It is a **place** that organises the
+map: a pit near the river with a high-ground rim and two entrances, a long
+uncertain respawn, a fight that takes several heroes and enough time for the
+other team to respond, and a reward that changes the next fight (the Aegis).
+The pit is worth warding, the kill is worth contesting, and the reward can be
+denied on the floor.
+
+This pass adds that shape in a form the current match length can carry:
+
+| Dota idea | Here |
+|---|---|
+| Central river pit, high-ground rim, two entrances | Carved caldera between the mid lane and the river, ringed by obsidian boulders with two openings |
+| Long, uncertain respawn | 5 minutes, fixed (the match is shorter than Dota's; the HUD objectives line counts it down) |
+| Multi-hero fight with phases | 3600 HP, slam telegraphs, a root threshold at 66%, enrage and lava fissures at 33% |
+| Aegis second life | Drops on the floor for 45 s; either team can claim or deny; 240 s one-use revive at half health/mana |
+| Team reward for the kill | Riftfire, 90 s of +30% damage, +15% speed, +25% cooldown recovery, plus bonus gold/XP |
+| Pit worth warding | Warm static light, gold Aegis pulse, objectives line and minimap camp marker |
+
+The Aegis is deliberately **grounded**, not handed to the last hitter: the
+killing team has to hold the pit for a moment. That is the Dota feeling the
+direct-grant version would have lost.
+
+The pit is intentionally a **neutral** objective. Either team can start it,
+either team can collapse on it, and the bot planner prefers it while it is
+alive. If one side can take it for free, the map has a problem.
+
 ## What to watch in play
 
 - Does a heavy champion feel heavy **without** looking at the stat sheet? If
@@ -142,15 +176,19 @@ cache.
 
 ## Next logical steps
 
-1. **Assist gold.** Shutdowns are personal; assists still only count for the
+1. **Rosh balance.** Play a full 5v5 pit fight and tune 3600 HP, slam
+   damage, root duration and the 5-minute respawn to the actual match clock.
+2. **Aegis HUD.** The shield is readable over its holder as an overhead
+   label; a real buff-slot icon is the next step.
+3. **Assist gold.** Shutdowns are personal; assists still only count for the
    scoreboard. A capped assist share (50% of base) is the next comeback lever.
-2. **Objective bounty UI.** The bounty is only in the feed today. A small gold
+4. **Objective bounty UI.** The bounty is only in the feed today. A small gold
    tag on the scoreboard row would make the target legible before a fight.
-3. **Low-health feedback.** A heartbeat/vignette at 25% health; the death
+5. **Low-health feedback.** A heartbeat/vignette at 25% health; the death
    grade already exists in the post pass.
-4. **More gait roles.** Wing-flap for Kree, a run cycle for the Ranger, and a
+6. **More gait roles.** Wing-flap for Kree, a run cycle for the Ranger, and a
    heavy Greegree form with its own stomp.
-5. **Music by region and combat.** Karamja Jam is a good match bed, but a
+7. **Music by region and combat.** Karamja Jam is a good match bed, but a
    biome-aware or combat-intensity layer would follow the MOBA pacing better.
-6. **Movement lab.** Play the five drills from `MOVEMENT.md` with the monkey
+8. **Movement lab.** Play the five drills from `MOVEMENT.md` with the monkey
    and a heavy, then write the tuned values back into the champion files.

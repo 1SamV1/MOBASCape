@@ -175,6 +175,10 @@ it to see where load time goes before optimising.
   king's health and position, the rival's health and what is still in
   play. With `--fixed-dt 0.016667`: frame ~350 catches the grab, ~392 the
   top of the swing and ~428 the landing.
+- `--demo-rosh`: teleport beside the Rift Colossus, force phase 2 and
+  phase 3, kill it, claim the dropped Aegis and die once to exercise the
+  second life. The log reports health, the drop, the holder and the
+  phase transitions.
 - `--mute`: no sound. `--shots` and `--benchmark` are always silent.
 - `--no-music`: keep sound effects but leave the cache music bed off. The
   bed follows the screen: menu, hero select, match, victory or defeat.

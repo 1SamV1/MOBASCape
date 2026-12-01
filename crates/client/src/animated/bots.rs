@@ -495,9 +495,18 @@ impl AnimatedScene {
     }
 
     /// A living region boss on `team`'s side of the river, preferring one
-    /// whose buff the team doesn't already hold.
+    /// whose buff the team doesn't already hold. The central Rift Colossus
+    /// is neutral, so it is always a candidate when alive.
     fn region_boss(&self, team: u8) -> Option<usize> {
         let held = &self.team_buffs[team as usize];
+        if let Some((index, _)) = self
+            .units
+            .iter()
+            .enumerate()
+            .find(|(_, u)| u.kind == UnitKind::Camp && u.camp_rosh && u.health > 0.0)
+        {
+            return Some(index);
+        }
         self.units
             .iter()
             .enumerate()

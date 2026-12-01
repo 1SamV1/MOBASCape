@@ -43,15 +43,25 @@ The playable map is `data/maps/karamja_rift/map.json`:
     `top_right`). Inner walls and gate gaps are generated from these.
 - `wave_interval`: 25 s. Each lane spawns two melee skeletons and one skeleton
   mage per team per wave.
-- `camps`: eight neutral jungle camps. Each camp has a tile, model, optional
-  idle/walk sequence, health, respawn time, buff (`might` or `swift`), scale,
+- `camps`: neutral jungle camps and region bosses. Each camp has a tile, model,
+  optional `attachments`, optional idle/walk sequence, health, respawn time,
+  buff (`might`, `swift`, `speed_demon`, `brood_venom` or `riftfire`), scale,
   and its AI numbers: `damage`, `range`, `interval`, `speed`, `aggro` and
   `leash`. Camps aggro when a hero enters `aggro` or when they take damage,
   chase the hero, leash back to `home` when pulled past `leash`, heal to full
   on arrival and respawn after `respawn` seconds. Camps grant a 60 s team buff
-  when killed. `boss: true` marks a region boss, and `name` (optional) is
-  the creature's cache NPC name: the objectives panel gives each boss a
-  line of its own under that name, and the hover tooltip shows it.
+  when killed (`riftfire` lasts 90 s). `boss: true` marks a region boss, and
+  `name` (optional) is the creature's cache NPC name: the objectives panel
+  gives each boss a line of its own under that name, and the hover tooltip
+  shows it. `rosh: true` marks the central three-phase Rift Colossus;
+  `aegis: true` makes it drop the Aegis of the Rift. The Aegis lands on the
+  ground for either team to claim or deny and grants one second life
+  (`AEGIS_SECONDS`).
+- `calderas`: carved volcanic bowls. Each has `center` (map tile), `radius`
+  (tiles), `depth` (world units) and `rim` (world units). The terrain pass
+  lowers a walkable bowl and raises a lip, and ordinary prop scatter keeps
+  out of the whole caldera. The central Rosh pit lives in the `rift_caldera`
+  bowl.
 - `biomes`: regional biome pockets. Each pocket transplants a rectangle of a
   real OSRS region into the map:
   - `region`: `[region_x, region_y]` of the source OSRS region.

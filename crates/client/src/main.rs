@@ -155,6 +155,10 @@ struct Cli {
     /// a peel thrown under the rival, Greegree, then Vine Swing.
     #[arg(long)]
     demo_awowogei: bool,
+    /// Demo: walk the Rift Colossus through its phases, kill it, claim the
+    /// Aegis and die once to exercise the second life.
+    #[arg(long)]
+    demo_rosh: bool,
     /// Play no sound (also off for `--shots` and `--benchmark`).
     #[arg(long)]
     mute: bool,
@@ -774,6 +778,9 @@ fn main() -> Result<()> {
         demo_awowogei: cli.demo_awowogei,
         demo_awowogei_timer: 0.0,
         demo_awowogei_stage: 0,
+        demo_rosh: cli.demo_rosh,
+        demo_rosh_timer: 0.0,
+        demo_rosh_stage: 0,
         demo_fx: cli.demo_fx,
         demo_hitsplats: cli.demo_hitsplats,
         demo_camp: cli.demo_camp,
@@ -960,6 +967,9 @@ struct App {
     demo_awowogei: bool,
     demo_awowogei_timer: f32,
     demo_awowogei_stage: u8,
+    demo_rosh: bool,
+    demo_rosh_timer: f32,
+    demo_rosh_stage: u8,
     demo_fx: bool,
     demo_hitsplats: bool,
     demo_camp: bool,
@@ -2635,6 +2645,67 @@ impl App {
                 }
             }
 
+            if self.demo_rosh {
+                self.demo_rosh_timer += dt;
+                let t = self.demo_rosh_timer;
+                match self.demo_rosh_stage {
+                    0 if t >= 1.0 => {
+                        if let Some(rosh) = animated.debug_rosh_pos() {
+                            let spot = rosh + Vec3::new(0.0, 0.0, 360.0);
+                            animated.teleport_player(Vec3::new(
+                                spot.x,
+                                height.height_at(spot.x, spot.z),
+                                spot.z,
+                            ));
+                            animated.dev_level_to(25);
+                            for slot in 0..4 {
+                                while animated.upgrade_ability(slot) {}
+                            }
+                            animated.debug_rosh_to(0.9);
+                            tracing::info!("demo rosh: at {rosh:?}, player set up");
+                        }
+                        self.demo_rosh_stage = 1;
+                    }
+                    1 if t >= 3.0 => {
+                        let ok = animated.debug_rosh_to(0.60);
+                        tracing::info!("demo rosh: phase 2 set={ok}");
+                        self.demo_rosh_stage = 2;
+                    }
+                    2 if t >= 4.6 => {
+                        let ok = animated.debug_rosh_to(0.30);
+                        tracing::info!("demo rosh: phase 3 set={ok}");
+                        self.demo_rosh_stage = 3;
+                    }
+                    3 if t >= 6.2 => {
+                        let ok = animated.debug_kill_rosh();
+                        tracing::info!("demo rosh: kill={ok} {}", animated.debug_aegis_report());
+                        self.demo_rosh_stage = 4;
+                    }
+                    4 if t >= 7.0 => {
+                        if let Some((at, _)) = animated.aegis_drop {
+                            animated.teleport_player(Vec3::new(
+                                at.x,
+                                height.height_at(at.x, at.z),
+                                at.z,
+                            ));
+                        }
+                        tracing::info!("demo rosh: pickup {}", animated.debug_aegis_report());
+                        self.demo_rosh_stage = 5;
+                    }
+                    5 if t >= 8.2 => {
+                        tracing::info!("demo rosh: before death {}", animated.debug_aegis_report());
+                        animated.debug_kill_player();
+                        tracing::info!("demo rosh: after death {}", animated.debug_aegis_report());
+                        self.demo_rosh_stage = 6;
+                    }
+                    6 if t >= 9.5 => {
+                        tracing::info!("demo rosh: done {}", animated.debug_aegis_report());
+                        self.demo_rosh = false;
+                    }
+                    _ => {}
+                }
+            }
+
             if self.demo_anim {
                 self.demo_anim_timer += dt;
                 let stage = self.demo_anim_stage;
@@ -2813,6 +2884,7 @@ impl App {
                     CampBuff::Swift => "SWIFT",
                     CampBuff::SpeedDemon => "SPEED DEMON",
                     CampBuff::BroodVenom => "BROOD VENOM",
+                    CampBuff::Riftfire => "RIFTFIRE",
                 };
                 let color = kind.colour();
                 (remaining, duration, color, label)
@@ -3001,6 +3073,43 @@ impl App {
                             float.text.clone(),
                             (float.life / 0.3).clamp(0.0, 1.0),
                         ))
+                    }
+                }
+            }
+            // The Aegis is a personal objective; keep its remaining life
+            // readable over the holder for both HUDs.
+            if let Some((holder, seconds)) = animated.aegis
+                && holder == animated.player_index
+                && let Some(unit) = animated.units.get(holder)
+            {
+                let at = unit.pos + Vec3::Y * (unit.bar_height + 440.0);
+                let clip = view_proj * glam::Vec4::new(at.x, at.y, at.z, 1.0);
+                if clip.w > 0.0 {
+                    let ndc_x = clip.x / clip.w;
+                    let ndc_y = clip.y / clip.w;
+                    if ndc_x.abs() <= 1.2 && ndc_y.abs() <= 1.2 {
+                        overhead.push((
+                            (ndc_x * 0.5 + 0.5) * hud_w,
+                            (1.0 - (ndc_y * 0.5 + 0.5)) * hud_h,
+                            format!("AEGIS {seconds:.0}S"),
+                            1.0,
+                        ));
+                    }
+                }
+            }
+            if let Some((at, seconds)) = animated.aegis_drop {
+                let at = at + Vec3::Y * 220.0;
+                let clip = view_proj * glam::Vec4::new(at.x, at.y, at.z, 1.0);
+                if clip.w > 0.0 {
+                    let ndc_x = clip.x / clip.w;
+                    let ndc_y = clip.y / clip.w;
+                    if ndc_x.abs() <= 1.2 && ndc_y.abs() <= 1.2 {
+                        overhead.push((
+                            (ndc_x * 0.5 + 0.5) * hud_w,
+                            (1.0 - (ndc_y * 0.5 + 0.5)) * hud_h,
+                            format!("AEGIS {seconds:.0}S"),
+                            1.0,
+                        ));
                     }
                 }
             }
