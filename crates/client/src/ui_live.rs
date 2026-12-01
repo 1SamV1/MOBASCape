@@ -1277,6 +1277,7 @@ mod tests {
             deaths: 1,
             assists: 3,
             cs: 40,
+            streak: 2,
         };
         let row = score_row(
             "Cerberus".to_string(),

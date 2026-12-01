@@ -106,7 +106,8 @@ bytes of cumulative size deltas, then interleaved file data.
 | Sequences/frames | ✅ | sequence configs 2/12; frame archives 0; framemaps 1; classic vertex animation |
 | Sprites/icons | ✅ | index 8 sprite groups; `rift-tools sprite <id> <out.png>` |
 | Textures | ✅ | index 9 definitions → index 8 sprites; `rift-tools texture <id> <out.png>` |
-| Sounds/music | ❌ | indices 4/6; v1 uses placeholder SFX |
+| Sounds | ✅ | index 4 synth effects; `rift-tools sound <id> --out` |
+| Music/fanfares | ✅ | indices 6/11 rebuilt as standard MIDI; `rift-tools music <id> --out` |
 
 Model type detection: last two bytes are `ff fd` (type 3), `ff fe` (type 2),
 `ff ff` (type 1), otherwise old format. Type 2 and 3 headers are read from the
@@ -131,6 +132,28 @@ cargo run -p rift-tools -- npc 23
 cargo run -p rift-tools -- sequence 222
 cargo run -p rift-tools -- animate 7744 222
 cargo run -p rift-tools -- animate 7744 219
+```
+
+### Music format (verified)
+
+- Cache index 6 holds music, index 11 short fanfares/jingles.
+- A track is column-oriented: all event opcodes, then a delta-time varint per
+  event, then per-controller value columns, then tempo bytes. The last three
+  bytes are track count and ticks-per-quarter.
+- `crates/cache/src/music.rs` rebuilds a standard MIDI file from those columns
+  (the OpenRS `Track.java` algorithm). 855 of 859 index-6 groups in the pinned
+  cache decode; the four missing groups are absent or malformed.
+- The client parses the MIDI and streams it through a small oscillator synth;
+  nothing is rendered to disk or committed.
+- `data/music.json` picks the menu, select, match, victory and defeat tracks
+  and the first-blood/streak/shutdown/objective fanfares.
+
+Commands:
+
+```sh
+cargo run -p rift-tools -- music 0 --out /tmp/login.mid
+cargo run -p rift-tools -- music 362 --out /tmp/karamja.mid
+cargo run -p rift-tools -- music-list --index 11
 ```
 
 ## 4. Working commands

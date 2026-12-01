@@ -324,7 +324,7 @@ pub fn place_props(
                 block: place.block,
                 tint: place.tint,
                 texture: place.texture.as_deref(),
-                seed: index as u32 * 0x9E37_79B9,
+                seed: (index as u32).wrapping_mul(0x9E37_79B9),
             },
         );
         counts.placed += dropped as usize;
@@ -356,8 +356,8 @@ pub fn place_props(
         for (path_index, path) in paths.iter().enumerate() {
             let base_seed = line
                 .seed
-                .wrapping_add(line_index as u32 * 0x85EB_CA6B)
-                .wrapping_add(path_index as u32 * 0xC2B2_AE35);
+                .wrapping_add((line_index as u32).wrapping_mul(0x85EB_CA6B))
+                .wrapping_add((path_index as u32).wrapping_mul(0xC2B2_AE35));
             for (point, dir) in walk_polyline(path, line.spacing * 128.0) {
                 slot += 1;
                 let seed = base_seed ^ slot.wrapping_mul(0x27D4_EB2F);
@@ -411,8 +411,8 @@ pub fn place_props(
         for i in 0..scatter.count {
             let seed = scatter
                 .seed
-                .wrapping_add(scatter_index as u32 * 0x632B_E5AB)
-                .wrapping_add(i as u32 * 0x9E37_79B9);
+                .wrapping_add((scatter_index as u32).wrapping_mul(0x632B_E5AB))
+                .wrapping_add((i as u32).wrapping_mul(0x9E37_79B9));
             let tx = x0 + (x1 - x0) * hash01(seed ^ 0x11);
             let ty = y0 + (y1 - y0) * hash01(seed ^ 0x22);
             let pos = Vec3::new(tx * 128.0, 0.0, ty * 128.0);

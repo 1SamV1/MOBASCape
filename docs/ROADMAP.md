@@ -21,7 +21,7 @@ assume one full-time developer plus an AI agent; part-time work takes longer.
 Matchmaking service, ranked, progression, skins, the in-world spectator arena
 (the read-only spectator role and match recording are designed for from the
 start; see [SPECTATING.md](SPECTATING.md)), mobile,
-browser client, wards, cache music/sound synthesis, player gear compositing,
+browser client, wards, recorded voice-over or licensed music, player gear compositing,
 textures on every surface.
 
 ## Milestones

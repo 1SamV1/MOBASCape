@@ -23,6 +23,21 @@ pub struct HeroScore {
     pub deaths: u32,
     pub assists: u32,
     pub cs: u32,
+    /// Kills in a row without dying (a killing spree).
+    pub streak: u32,
+}
+
+/// What a hero's death did to the score book.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KillCredit {
+    /// The hero given the kill, if any.
+    pub killer: Option<usize>,
+    /// The killer's streak after this kill.
+    pub killer_streak: u32,
+    /// The victim's streak before it was reset (0, 1 or 2: no shutdown).
+    pub victim_streak: u32,
+    /// This was the match's first hero kill.
+    pub first_blood: bool,
 }
 
 /// A recent hit by one hero on another: victim, attacker, seconds left.
@@ -38,6 +53,7 @@ pub struct ScoreBook {
     scores: HashMap<usize, HeroScore>,
     /// Newest last.
     hits: Vec<Hit>,
+    first_blood: bool,
 }
 
 impl ScoreBook {
@@ -71,9 +87,11 @@ impl ScoreBook {
     }
 
     /// Hero `victim` died. `killer` is the hero that landed the blow, if a
-    /// hero did. Returns who got the kill.
-    pub fn hero_died(&mut self, victim: usize, killer: Option<usize>) -> Option<usize> {
+    /// hero did. Returns who got the kill and the streaks around it.
+    pub fn hero_died(&mut self, victim: usize, killer: Option<usize>) -> KillCredit {
         self.entry(victim).deaths += 1;
+        let victim_streak = self.entry(victim).streak;
+        self.entry(victim).streak = 0;
         let recent: Vec<usize> = self
             .hits
             .iter()
@@ -82,8 +100,12 @@ impl ScoreBook {
             .map(|hit| hit.attacker)
             .collect();
         let credited = killer.filter(|&k| k != victim).or(recent.first().copied());
+        let mut killer_streak = 0;
         if let Some(k) = credited {
-            self.entry(k).kills += 1;
+            let score = self.entry(k);
+            score.kills += 1;
+            score.streak += 1;
+            killer_streak = score.streak;
         }
         for &helper in &recent {
             if Some(helper) != credited {
@@ -92,7 +114,16 @@ impl ScoreBook {
         }
         // The slate is clean for the victim's next life.
         self.hits.retain(|hit| hit.victim != victim);
-        credited
+        let first_blood = credited.is_some() && !self.first_blood;
+        if credited.is_some() {
+            self.first_blood = true;
+        }
+        KillCredit {
+            killer: credited,
+            killer_streak,
+            victim_streak,
+            first_blood,
+        }
     }
 
     /// Hero `hero` last-hit a lane minion.
@@ -111,7 +142,11 @@ mod tests {
         book.hero_hit(9, 1);
         book.hero_hit(9, 2);
         book.hero_hit(9, 3);
-        assert_eq!(book.hero_died(9, Some(2)), Some(2));
+        let credit = book.hero_died(9, Some(2));
+        assert_eq!(credit.killer, Some(2));
+        assert!(credit.first_blood);
+        assert_eq!(credit.killer_streak, 1);
+        assert_eq!(credit.victim_streak, 0);
         assert_eq!(book.get(2).kills, 1);
         assert_eq!(book.get(1).assists, 1);
         assert_eq!(book.get(3).assists, 1);
@@ -125,7 +160,7 @@ mod tests {
         book.hero_hit(9, 1);
         book.tick(3.0);
         book.hero_hit(9, 2);
-        assert_eq!(book.hero_died(9, None), Some(2));
+        assert_eq!(book.hero_died(9, None).killer, Some(2));
         assert_eq!(book.get(2).kills, 1);
         assert_eq!(book.get(1).assists, 1);
     }
@@ -135,9 +170,10 @@ mod tests {
         let mut book = ScoreBook::default();
         book.hero_hit(9, 1);
         book.tick(ASSIST_WINDOW + 0.1);
-        assert_eq!(book.hero_died(9, None), None);
+        assert_eq!(book.hero_died(9, None).killer, None);
+        assert!(!book.hero_died(9, None).first_blood);
         assert_eq!(book.get(1), HeroScore::default());
-        assert_eq!(book.get(9).deaths, 1);
+        assert_eq!(book.get(9).deaths, 2);
     }
 
     #[test]
@@ -151,6 +187,21 @@ mod tests {
         assert_eq!(book.get(1).assists, 0);
         assert_eq!(book.get(1).kills, 1);
         assert_eq!(book.get(2).kills, 1);
+    }
+
+    #[test]
+    fn streaks_grow_on_kills_and_reset_on_death() {
+        let mut book = ScoreBook::default();
+        book.hero_died(9, Some(1));
+        book.hero_died(9, Some(1));
+        let third = book.hero_died(9, Some(1));
+        assert_eq!(third.killer_streak, 3);
+        assert_eq!(third.victim_streak, 0);
+        let shutdown = book.hero_died(1, Some(2));
+        assert_eq!(shutdown.victim_streak, 3);
+        assert_eq!(book.get(1).streak, 0);
+        assert_eq!(book.get(2).streak, 1);
+        assert!(!book.hero_died(9, Some(1)).first_blood);
     }
 
     #[test]

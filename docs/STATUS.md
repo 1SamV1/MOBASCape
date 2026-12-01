@@ -1,7 +1,53 @@
 # Status
 
-Last updated: kit runtime for every hero, levels to 25 and talents,
-2026-11-25.
+Last updated: music, gaits and the comeback valve,
+2026-12-01.
+
+## 2026-12-01 — Music, gaits, a low swoop and a comeback valve
+
+- **Gaits make weight visible.** A champion file now carries `gait` (`stride`,
+  `bound`, `stomp` or `glide`) and `step_lift`. Heavy champions resolve to
+  `stomp` from weight 80+: they compress on each footfall, kick dust that
+  stains the ground and play the shared heavy thud when their walk clip has no
+  footstep of its own (Graardor and K'ril already do). The weight curve is now
+  convex: at weight 90 a half-turn takes 0.58 s and a stop 0.29 s (was 0.47 s
+  and 0.21 s); the top of the roster is a different class of body.
+- **The Monkey King bounds, not runs.** His weight was 82, which made the
+  acrobat the second-heaviest champion in the game. It is now 18. He has
+  `gait: "bound"`, a 300-unit stride and a 58-unit leap: one long airborne
+  hump per stride (about 0.7 s at 420 speed), stretched on take-off, squashed
+  on landing, with leaves, a stain and a cache landing sound. Big Frog bounds
+  too; Kree glides.
+- **Vine Swing is a lower, longer swoop.** Range 1500 → 1900 (ranks 1900,
+  2000, 2100, 2200), top speed 1700 → 1250, vine hang 760 → 420 and a flatter
+  lift term. It still climbs where the ground demands it. A leaf trail follows
+  the arc. The preview still shows the full length; the cursor only aims.
+- **Comeback valve.** First hero kill pays +100 gold to the killer. Ending a
+  3+ kill streak pays 100 + 50 per kill past the third, and resets the
+  victim's streak. Kill-streak titles (Killing Spree 3, Rampage 5,
+  Unstoppable 7, Godlike 9, Legendary 12) go to the kill feed and centre
+  announcement. It is a personal bounty, not a team payout.
+- **Music from the cache.** `crates/cache/src/music.rs` rebuilds standard
+  MIDI from the packed index-6 music and index-11 fanfares (OpenRS
+  `Track.java`); `crates/client/src/music.rs` parses it and streams a small
+  oscillator synth at 22,050 Hz. Picks in `data/music.json`: Born to Do This
+  (menu), Scape Main (hero select), Karamja Jam (match), Victory is Mine,
+  Scape Sad, and cache fanfares for first blood, streaks, shutdowns and
+  structures. `--no-music` turns the bed off and leaves sound effects alone.
+  The `music` and `music-list` tools write the decoded MIDI for auditioning.
+- **New ambient wildlife.** 14 cache monkeys (NPC 1038, model 3004) and 12
+  cache parrots (NPC 1827, model 15833) now wander the green ground off the
+  lanes. Both are neutral scenery: no plates, health or targeting.
+- **Checked.** `cargo test -p rift-client`: 261 passed, 4 ignored, 0 failed;
+  `cargo test -p rift-cache`: 70 passed. The pinned-cache music test renders
+  Karamja Jam audibly (peak well above the silence floor). A live
+  `--demo-awowogei` run shows the king casting Q/E/R/W and travelling about
+  1200 world units on the swoop; the startup log reports 14 monkeys and 12
+  parrots. Not yet checked by ear or by a person on the movement drills.
+  The `props.rs` seed multiplications are now wrapping; debug builds no longer
+  panic while dressing the castle.
+- Design notes and sources: [MOBA_DESIGN_NOTES.md](MOBA_DESIGN_NOTES.md).
+  Movement values: [MOVEMENT.md](MOVEMENT.md).
 
 ## 2026-11-27 — Two new region bosses with their own buffs; bosses pay 275-325
 
@@ -2368,7 +2414,8 @@ the -24 contour.
 - Cache texture alpha cut-outs are rendered opaque; leaf and flower sprites are
   wrapped and colour-lifted rather than alpha-tested.
 - Fog/brush is client-side only; server-authoritative fog is required.
-- No netcode, audio, or map editor.
+- No netcode or map editor. Audio is cache-synthesised: sound effects and
+  MIDI music/fanfares, with no recorded voice-over.
 
 ## Next tasks
 

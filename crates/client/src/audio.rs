@@ -13,6 +13,8 @@ use std::sync::Arc;
 use glam::Vec3;
 use rodio::Source;
 
+use crate::music::{DEFAULT_MUSIC_VOLUME, MusicConfig, MusicMood, MusicSource, Song};
+
 /// One sound the scene wants played.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SoundCue {
@@ -75,11 +77,19 @@ pub struct Audio {
     output: Option<(rodio::OutputStream, rodio::OutputStreamHandle)>,
     sounds: HashMap<u32, Option<Arc<Vec<i16>>>>,
     pub master: f32,
+    music_config: MusicConfig,
+    /// Parsed songs, by (cache index, track id). `None` means it failed.
+    songs: HashMap<(u32, u32), Option<Arc<Song>>>,
+    music_sink: Option<rodio::Sink>,
+    music_track: Option<(u32, u32)>,
+    music_volume: f32,
+    music_enabled: bool,
+    music_name: String,
 }
 
 impl Audio {
     /// Open the default output device, or a silent stand-in.
-    pub fn new(muted: bool) -> Self {
+    pub fn new(muted: bool, music_enabled: bool) -> Self {
         let output = if muted {
             tracing::info!("audio: muted");
             None
@@ -96,11 +106,28 @@ impl Audio {
             output,
             sounds: HashMap::new(),
             master: 0.8,
+            music_config: MusicConfig::load(),
+            songs: HashMap::new(),
+            music_sink: None,
+            music_track: None,
+            music_volume: 0.0,
+            music_enabled,
+            music_name: String::new(),
         }
     }
 
     pub fn enabled(&self) -> bool {
         self.output.is_some()
+    }
+
+    pub fn music_enabled(&self) -> bool {
+        self.music_enabled && self.output.is_some()
+    }
+
+    /// The track currently playing, for the dev HUD and logs.
+    #[allow(dead_code)]
+    pub fn now_playing(&self) -> &str {
+        &self.music_name
     }
 
     /// Render these sounds now so the first play does not stall a frame.
@@ -127,6 +154,106 @@ impl Audio {
                 }
             })
             .clone()
+    }
+
+    /// Load, decode and parse one cache track. Parsed songs are kept for the
+    /// session, so switching between menu and match is instant.
+    fn song(&mut self, cache: &rift_cache::Cache, index: u32, id: u32) -> Option<Arc<Song>> {
+        let key = (index, id);
+        self.songs
+            .entry(key)
+            .or_insert_with(|| {
+                match rift_cache::MusicTrack::load(cache, index, id).and_then(|track| {
+                    Song::parse(&track.midi)
+                        .map_err(|err| rift_cache::Error::Other(err.to_string()))
+                }) {
+                    Ok(song) => {
+                        tracing::info!("music: cache index {index} track {id}: {}", song.summary());
+                        Some(Arc::new(song))
+                    }
+                    Err(err) => {
+                        tracing::warn!("music: cache index {index} track {id}: {err:#}");
+                        None
+                    }
+                }
+            })
+            .clone()
+    }
+
+    /// Change the music bed with the game's mood. The sink is replaced only
+    /// when the chosen track changes, then faded in under combat.
+    pub fn update_music(&mut self, cache: &rift_cache::Cache, mood: MusicMood, dt: f32) {
+        if !self.music_enabled() {
+            return;
+        }
+        let pick = self.music_config.pick(mood).clone();
+        let key = (pick.index, pick.track);
+        if self.music_track != Some(key) {
+            let Some(song) = self.song(cache, pick.index, pick.track) else {
+                self.stop_music();
+                return;
+            };
+            self.stop_music();
+            let Some((_, handle)) = &self.output else {
+                return;
+            };
+            let sink = match rodio::Sink::try_new(handle) {
+                Ok(sink) => sink,
+                Err(err) => {
+                    tracing::warn!("music: sink unavailable: {err}");
+                    return;
+                }
+            };
+            sink.set_volume(0.0);
+            sink.append(MusicSource::new(song, true, 0.9));
+            self.music_sink = Some(sink);
+            self.music_track = Some(key);
+            self.music_volume = 0.0;
+            self.music_name = pick.name.clone();
+            tracing::info!("music: now playing {}", pick.name);
+        }
+        let target = if pick.gain > 0.0 {
+            pick.gain
+        } else {
+            DEFAULT_MUSIC_VOLUME
+        };
+        let blend = 1.0 - (-dt / 0.45).exp();
+        self.music_volume += (target - self.music_volume) * blend;
+        if let Some(sink) = &self.music_sink {
+            sink.set_volume(self.music_volume);
+        }
+    }
+
+    pub fn stop_music(&mut self) {
+        if let Some(sink) = self.music_sink.take() {
+            sink.stop();
+        }
+        self.music_track = None;
+        self.music_name.clear();
+        self.music_volume = 0.0;
+    }
+
+    /// Play a short cache fanfare over the music (first blood, kill streak,
+    /// a structure falling). Missing jingle names are silent.
+    pub fn play_jingle(&mut self, cache: &rift_cache::Cache, name: &str) {
+        if !self.music_enabled() {
+            return;
+        }
+        let Some(pick) = self.music_config.jingle(name).cloned() else {
+            return;
+        };
+        let Some(song) = self.song(cache, pick.index, pick.track) else {
+            return;
+        };
+        let Some((_, handle)) = &self.output else {
+            return;
+        };
+        let source = MusicSource::new(song, false, if pick.gain > 0.0 { pick.gain } else { 0.55 });
+        if let Err(err) = handle.play_raw(source.convert_samples()) {
+            tracing::warn!("music: jingle {name} failed: {err}");
+        } else {
+            tracing::debug!("music: jingle {name} ({})", pick.name);
+        }
     }
 
     pub fn play_cues(

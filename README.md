@@ -85,8 +85,10 @@ designed for fast-paced low-team-count matches.
   - terrain (64×64×4), locations, object/NPC/underlay/overlay configs
   - model formats 2 and 3 with flat-shading normals and vertex groups
   - sequences, frames, framemaps, and interpolated vertex animation
+  - packed music (index 6) and fanfares (index 11) rebuilt as MIDI
 - `crates/sim` — deterministic tile grid, collision, and A* pathfinding
-- `crates/tools` — `rift-tools` CLI for cache inspection and OBJ export
+- `crates/tools` — `rift-tools` CLI for cache inspection, OBJ export and
+  MIDI dumping
 - `crates/ui` — interface drawing layer and stage 3 interface: sprites,
   nine-slice panels, bitmap fonts, paragraph wrapping, clipping, whole-number
   scaling, `HudState`, scale by fit, the collapse order, the score strip,
@@ -96,7 +98,8 @@ designed for fast-paced low-team-count matches.
   pockets and a river, animated NPCs, three lanes, towers/inhibitors/nexus,
   minion waves, jungle camps/buffs with aggro and leash, brush/fog of war,
   item shop/inventory, cache-native HUD with OSRS hitmarks, item and ability
-  icons, and overhead plates,
+  icons, overhead plates, weighted movement with bound/stomp/glide gaits,
+  first-blood and shutdown bounties, and a cache-MIDI music bed,
   117HD Core lighting/atmosphere, HDR
   bloom, cache-native ground textures, fogged minimap, click-to-move +
   hold-to-steer, auto-attacks, Q, and the stage 3 interface dev screen
@@ -129,12 +132,17 @@ cargo run -p rift-tools -- animate 7744 222
 cargo run -p rift-tools -- model 1715
 cargo run -p rift-tools -- sprite 447 /tmp/wood.png
 cargo run -p rift-tools -- texture 60 /tmp/leaves.png
+cargo run -p rift-tools -- music 362 --out /tmp/karamja_jam.mid
+cargo run -p rift-tools -- music-list --index 11
 
 # Render the 5x5 block and open the hero-select screen
 cargo run -p rift-client
 
 # Skip hero select with an explicit champion
 cargo run -p rift-client -- --champion monkey
+
+# Sound effects but no music bed
+cargo run -p rift-client -- --no-music
 
 # Loop King Awowogei through idle, walk, turn, stop and attack animations
 cargo run -p rift-client -- --demo-anim

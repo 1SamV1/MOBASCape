@@ -20,6 +20,9 @@
   "speed": 430,
   "ranged_auto": false,
   "weight": 48,
+  "gait": "bound",
+  "step_lift": 44,
+  "stride": 260,
   "bounce": 1.4,
   "attack_windup": 0.25,
   "abilities": [

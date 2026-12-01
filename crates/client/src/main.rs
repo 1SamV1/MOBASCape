@@ -19,6 +19,7 @@ mod menu;
 mod minimap;
 mod model_textures;
 mod motion;
+mod music;
 mod portraits;
 mod renderer;
 mod scene;
@@ -59,6 +60,7 @@ use crate::items::{
     ItemShop, delivery_button_at, point_in_rect, shop_button_at, shop_buy_at, shop_card_at,
     shop_card_rect, shop_category_at, shop_close_at, shop_sell_at, shop_window_rect,
 };
+use crate::music::MusicMood;
 use crate::renderer::{Camera, Renderer};
 use crate::scene::{CampBuff, HeightGrid, SceneData, WorldCollision};
 use crate::terrain_textures::TerrainTextures;
@@ -156,6 +158,9 @@ struct Cli {
     /// Play no sound (also off for `--shots` and `--benchmark`).
     #[arg(long)]
     mute: bool,
+    /// Play no music (sound effects stay on).
+    #[arg(long)]
+    no_music: bool,
     /// Demo: pop floating damage numbers, a kill shout and a minimap ping.
     #[arg(long)]
     demo_fx: bool,
@@ -696,7 +701,10 @@ fn main() -> Result<()> {
     } else {
         None
     };
-    let mut audio = audio::Audio::new(cli.mute || cli.shots.is_some() || cli.benchmark.is_some());
+    let mut audio = audio::Audio::new(
+        cli.mute || cli.shots.is_some() || cli.benchmark.is_some(),
+        !cli.no_music,
+    );
     audio.preload(&cache, animated.sound_ids());
     let mut app = App {
         audio,
@@ -1737,6 +1745,23 @@ impl App {
             .unwrap_or_else(|| (now - self.last_frame).as_secs_f32().min(0.1));
         self.last_frame = now;
         self.app_time += dt;
+        // Music follows the screen: menu, drafting, the match, its ending.
+        let mood = if self.menu.open {
+            MusicMood::Menu
+        } else if self.hero_select.open {
+            MusicMood::Select
+        } else {
+            match self
+                .animated
+                .as_ref()
+                .and_then(|animated| animated.match_over)
+            {
+                Some(0) => MusicMood::Victory,
+                Some(_) => MusicMood::Defeat,
+                None => MusicMood::Match,
+            }
+        };
+        self.audio.update_music(&self.cache, mood, dt);
         let profiling = self.benchmark_remaining.is_some() && self.app_time > 1.0;
         if profiling && !self.benchmark_profiling {
             self.benchmark_profiling = true;
@@ -2567,6 +2592,13 @@ impl App {
                 let stage = self.demo_awowogei_stage as usize;
                 if stage < steps.len() && t >= steps[stage] {
                     animated.debug_refill_mana();
+                    if stage == 0 {
+                        // The demo starts with the king's kit unlearned.
+                        animated.dev_level_to(self.demo_level.unwrap_or(6));
+                        for slot in 0..4 {
+                            animated.upgrade_ability(slot);
+                        }
+                    }
                     animated.kit_aim = aim;
                     let ok = match stage {
                         0 => animated.cast_q(aim),
@@ -2691,6 +2723,10 @@ impl App {
                     right: look.cross(Vec3::Y).normalize_or_zero(),
                 };
                 self.audio.play_cues(&self.cache, &listener, cues);
+            }
+            let jingles = std::mem::take(&mut animated.jingle_cues);
+            for name in jingles {
+                self.audio.play_jingle(&self.cache, name);
             }
             let current_health = animated.player_stats().health;
             if self.last_health > current_health + 0.5 {

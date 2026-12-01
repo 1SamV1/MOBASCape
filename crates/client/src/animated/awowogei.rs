@@ -61,25 +61,27 @@ const Q_CRUISE: f32 = 80.0;
 
 /// Rank-1 Vine Swing distance (the champion file's ranks scale it). The
 /// king always swings this far; the cursor only aims.
-pub const VINE_RANGE: f32 = 1_500.0;
+pub const VINE_RANGE: f32 = 1_900.0;
 /// A blocked landing falls back toward the king, but never closer than
 /// this share of the full swing.
-const VINE_SHORTEST: f32 = 0.45;
+const VINE_SHORTEST: f32 = 0.55;
 /// How far the arc bows to the king's right, as a share of its length (the
 /// middle of the path sits half this far off the straight line).
-const VINE_BOW: f32 = 0.1;
-/// Top speed along the arc, units per second.
-const VINE_TOP_SPEED: f32 = 1_700.0;
+const VINE_BOW: f32 = 0.14;
+/// Top speed along the arc, units per second. The long, low swoop trades
+/// some top speed for a much longer ride than a leap.
+const VINE_TOP_SPEED: f32 = 1_250.0;
 /// Speed off the run-up, as a share of the top speed.
-const VINE_START_SPEED: f32 = 0.2;
+const VINE_START_SPEED: f32 = 0.18;
 /// Seconds of picking up speed before it plateaus.
-const VINE_RAMP: f32 = 0.6;
+const VINE_RAMP: f32 = 0.55;
 /// Steps of the table that turns distance along the arc into progress.
 const ARC_STEPS: usize = 48;
 /// Untargetable for this long after landing.
 const VINE_AFTER: f32 = 0.5;
-/// How far above the arc's top the vine is tied.
-const VINE_HANG: f32 = 760.0;
+/// How far above the arc's top the vine is tied. Kept low so the swing reads
+/// as a swoop under the canopy rather than a circus high-wire.
+const VINE_HANG: f32 = 420.0;
 
 const PEEL_RANGE: f32 = 850.0;
 /// The aimed circle: an enemy inside it when the peel lands slips at once.
@@ -503,19 +505,21 @@ fn progress_at(table: &[f32; ARC_STEPS + 1], distance: f32) -> f32 {
     (step as f32 + (distance - table[step]) / across) / ARC_STEPS as f32
 }
 
-/// How high the arc has to rise to clear the ground along the track.
+/// How high the arc has to rise to clear the ground along the track. The
+/// swing is deliberately low: a long, flat swoop that hugs the terrain and
+/// only climbs where a rise would otherwise take the king's feet.
 fn swing_lift(curve: &[Vec3; 3], heights: (f32, f32), height: &HeightGrid) -> f32 {
     let span = planar_delta(curve[0], curve[2]).length();
-    let mut lift = 140.0 + span * 0.16;
+    let mut lift = 55.0 + span * 0.055;
     for i in 1..16 {
         let s = i as f32 / 16.0;
         let p = bezier(curve, s);
         let base = heights.0 + (heights.1 - heights.0) * smoothstep(s);
         let ground = height.height_at(p.x, p.z);
-        let needed = (ground - base + 90.0) / (4.0 * s * (1.0 - s));
+        let needed = (ground - base + 70.0) / (4.0 * s * (1.0 - s));
         lift = lift.max(needed);
     }
-    lift.min(900.0)
+    lift.min(620.0)
 }
 
 /// The peel's lob at progress `t`.
@@ -1196,6 +1200,10 @@ impl AnimatedScene {
                 }
                 player.pos = pos;
                 player.moving = false;
+                // Canopy leaves shake free along the swoop.
+                if (vine.t * 15.0) as i32 != ((vine.t - dt) * 15.0) as i32 {
+                    self.emit_burst(pos + Vec3::Y * 24.0, [112, 160, 72], 2, 70.0, 7.0, 0.3);
+                }
                 let hand = pos + Vec3::Y * hand_lift;
                 if s < 0.9 {
                     vine.rope_end = hand;

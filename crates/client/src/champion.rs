@@ -188,6 +188,24 @@ pub struct ChampionConfig {
     /// Scales the drawing-only spring in the champion's step.
     #[serde(default = "one")]
     pub bounce: f32,
+    /// How the body crosses the ground: an ordinary stride, a long bound,
+    /// a heavy stomp, or a flyer's glide. Left out, weight decides.
+    #[serde(default)]
+    pub gait: Gait,
+    /// Peak height of a bound in world units. Zero uses the gait's default.
+    #[serde(default)]
+    pub step_lift: f32,
+}
+
+/// The drawing-only step gait. It never changes where a champion goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gait {
+    #[default]
+    Stride,
+    Bound,
+    Stomp,
+    Glide,
 }
 
 fn default_walk_sway() -> f32 {
@@ -213,13 +231,29 @@ pub struct Handling {
 }
 
 impl ChampionConfig {
+    /// How this champion's body crosses the ground. An explicit `gait`
+    /// wins; otherwise a very heavy champion stomps and everyone else
+    /// strides. The monkey sets `bound` in its file.
+    pub fn gait(&self) -> Gait {
+        if self.gait != Gait::Stride {
+            return self.gait;
+        }
+        match self.weight.unwrap_or(0.0) {
+            weight if weight >= 80.0 => Gait::Stomp,
+            _ => Gait::Stride,
+        }
+    }
+
     pub fn handling(&self) -> Handling {
         let from_weight = self.weight.map(|weight| {
             let weight = weight.clamp(0.0, 100.0);
             (
-                0.06 + 0.0046 * weight,
-                0.04 + 0.0031 * weight,
-                0.005 + 0.0023 * weight,
+                // Turning is the main lever of mass. The curve is deliberately
+                // convex so the top of the roster feels noticeably heavier
+                // than the middle, not merely a little slower.
+                0.05 + 0.0050 * weight + 0.000010 * weight * weight,
+                0.04 + 0.0030 * weight + 0.000010 * weight * weight,
+                0.005 + 0.0025 * weight + 0.000008 * weight * weight,
             )
         });
         let (turn, accel, stop) = from_weight.unwrap_or((0.0, 0.0, 0.0));
@@ -311,6 +345,8 @@ mod tests {
             "skill_point",
             "frame_sound",
             "footstep",
+            "monkey_land",
+            "heavy_step",
             "structure_fall",
         ] {
             let spec = table.get(name).unwrap_or_else(|| panic!("missing {name}"));

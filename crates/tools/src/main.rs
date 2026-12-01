@@ -95,6 +95,23 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Decode a packed music track (index 6) or fanfare (index 11) to a
+    /// standard MIDI file. Without `--out`, print its size and header.
+    Music {
+        id: u32,
+        /// Cache index: 6 for music, 11 for fanfares.
+        #[arg(long, default_value_t = rift_cache::music::MUSIC_INDEX)]
+        index: u32,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Decode every music track (or fanfare) and report failures and lengths.
+    MusicList {
+        #[arg(long, default_value_t = rift_cache::music::MUSIC_INDEX)]
+        index: u32,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Animate a model with a sequence and print frame bounds.
     Animate { model: u32, sequence: u32 },
     /// Print a model summary.
@@ -256,6 +273,8 @@ fn main() -> Result<()> {
                 sound_ids(&cache, &ids, out.as_deref())?
             }
         }
+        Command::Music { id, index, out } => music(&cache, index, id, out.as_deref())?,
+        Command::MusicList { index, out } => music_list(&cache, index, out.as_deref())?,
         Command::Animate { model, sequence } => animate(&cache, model, sequence)?,
         Command::Skeleton { champion, sheet } => {
             skeleton_report(&cache, &champion, sheet.as_deref())?
@@ -872,6 +891,58 @@ fn sound_ids(cache: &Cache, ids: &[u32], out: Option<&Path>) -> Result<()> {
             }
             Err(err) => println!("sound {id}: {err}"),
         }
+    }
+    Ok(())
+}
+
+fn music(cache: &Cache, index: u32, id: u32, out: Option<&Path>) -> Result<()> {
+    let track = rift_cache::MusicTrack::load(cache, index, id)?;
+    println!(
+        "music index {index} id {id}: {} MIDI bytes, {} track(s)",
+        track.midi.len(),
+        if track.midi.len() >= 12 {
+            u16::from_be_bytes([track.midi[10], track.midi[11]])
+        } else {
+            0
+        }
+    );
+    if let Some(out) = out {
+        std::fs::write(out, &track.midi)?;
+        println!("  wrote {}", out.display());
+    }
+    Ok(())
+}
+
+fn music_list(cache: &Cache, index: u32, out: Option<&Path>) -> Result<()> {
+    if let Some(dir) = out {
+        std::fs::create_dir_all(dir)?;
+    }
+    let count = cache.group_count(index);
+    let mut ok = 0u32;
+    let mut failed = Vec::new();
+    for id in 0..count {
+        let Ok(data) = cache.file(index, id, 0) else {
+            continue;
+        };
+        match rift_cache::MusicTrack::decode(id, &data) {
+            Ok(track) => {
+                ok += 1;
+                let tracks = if track.midi.len() >= 12 {
+                    u16::from_be_bytes([track.midi[10], track.midi[11]])
+                } else {
+                    0
+                };
+                println!("  {id}: {} bytes, {tracks} track(s)", track.midi.len(),);
+                if let Some(dir) = out {
+                    std::fs::write(dir.join(format!("{id}.mid")), &track.midi)?;
+                }
+            }
+            Err(err) => failed.push((id, err.to_string())),
+        }
+    }
+    println!("decoded {ok} of {count} tracks, {} failed", failed.len());
+    for (id, err) in failed.iter().take(10) {
+        println!("  {id}: {err}");
     }
     Ok(())
 }

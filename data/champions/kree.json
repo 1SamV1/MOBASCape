@@ -27,6 +27,7 @@
   "w_distance": 896,
   "weight": 45,
   "stop_time": 0.25,
+  "gait": "glide",
   "attack_windup": 0.3,
   "armor": 18.0,
   "class": "RANGED",

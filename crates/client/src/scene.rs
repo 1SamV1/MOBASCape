@@ -1440,6 +1440,8 @@ pub enum AmbientKind {
     Butterfly,
     Cow,
     Crab,
+    Monkey,
+    Parrot,
 }
 
 /// Non-combat scenery creatures: they wander, cannot be selected or damaged,
@@ -3573,12 +3575,16 @@ fn build_ambient_spawns(
 ) -> Vec<AmbientSpawn> {
     const BUTTERFLY_NPCS: &[u32] = &[234, 235, 236, 237, 238, 1854, 1855, 3923];
     const COW_NPC: u32 = 10598;
+    const MONKEY_NPC: u32 = 1038;
+    const PARROT_NPC: u32 = 1827;
 
     let butterflies = BUTTERFLY_NPCS
         .iter()
         .filter_map(|&npc_id| ambient_template(cache, npc_id, 5.0))
         .collect::<Vec<_>>();
     let cow = ambient_template(cache, COW_NPC, 1.7);
+    let monkey = ambient_template(cache, MONKEY_NPC, 2.0);
+    let parrot = ambient_template(cache, PARROT_NPC, 2.2);
 
     let mut rng = Rng::new(0xA3B1_7F2D_9C4E_51B7);
     let mut spawns = Vec::new();
@@ -3732,6 +3738,81 @@ fn build_ambient_spawns(
         }
     }
 
+    let mut monkey_count = 0usize;
+    if let Some(template) = monkey {
+        let mut attempts = 0usize;
+        while monkey_count < 14 && attempts < 6_000 {
+            attempts += 1;
+            let tile_x = rng.range(6.0, size as f32 - 7.0);
+            let tile_y = rng.range(6.0, size as f32 - 7.0);
+            let x = (origin.0 as f32 + tile_x) * 128.0 + 64.0;
+            let z = (origin.1 as f32 + tile_y) * 128.0 + 64.0;
+            if !height.contains(x, z)
+                || !ground_is_green(colors, size, origin, x, z)
+                || !collision.is_walkable_world(x, z)
+                || map.distance_to_lane(x, z) < 2.5 * 128.0
+                || map.in_biome(tile_x as i32, tile_y as i32)
+                || map
+                    .structures
+                    .iter()
+                    .any(|structure| structure.pos.distance(Vec3::new(x, 0.0, z)) < 4.0 * 128.0)
+            {
+                continue;
+            }
+            let pos = Vec3::new(x, height.height_at(x, z), z);
+            if spawns.iter().any(|spawn| {
+                spawn.kind == AmbientKind::Monkey && spawn.pos.distance(pos) < 2.5 * 128.0
+            }) {
+                continue;
+            }
+            spawns.push(AmbientSpawn {
+                kind: AmbientKind::Monkey,
+                model_id: template.models[0],
+                attachments: template.models[1..].to_vec(),
+                idle_sequence: template.idle_sequence,
+                walk_sequence: template.walk_sequence,
+                pos,
+                scale: template.scale,
+                recolors: template.recolors.clone(),
+            });
+            monkey_count += 1;
+        }
+    }
+
+    let mut parrot_count = 0usize;
+    if let Some(template) = parrot {
+        let mut attempts = 0usize;
+        while parrot_count < 12 && attempts < 6_000 {
+            attempts += 1;
+            let tile_x = rng.range(6.0, size as f32 - 7.0);
+            let tile_y = rng.range(6.0, size as f32 - 7.0);
+            let x = (origin.0 as f32 + tile_x) * 128.0 + 64.0;
+            let z = (origin.1 as f32 + tile_y) * 128.0 + 64.0;
+            if !height.contains(x, z)
+                || !ground_is_green(colors, size, origin, x, z)
+                || map.distance_to_lane(x, z) < 3.0 * 128.0
+                || spawns.iter().any(|spawn| {
+                    spawn.kind == AmbientKind::Parrot
+                        && spawn.pos.distance(Vec3::new(x, 0.0, z)) < 4.0 * 128.0
+                })
+            {
+                continue;
+            }
+            let pos = Vec3::new(x, height.height_at(x, z), z);
+            spawns.push(AmbientSpawn {
+                kind: AmbientKind::Parrot,
+                model_id: template.models[0],
+                attachments: template.models[1..].to_vec(),
+                idle_sequence: template.idle_sequence,
+                walk_sequence: template.walk_sequence,
+                pos,
+                scale: template.scale,
+                recolors: template.recolors.clone(),
+            });
+            parrot_count += 1;
+        }
+    }
+
     let mut crab_count = 0usize;
     if let (Some(template), Some(river)) = (ambient_template(cache, 1553, 2.0), &map.river) {
         if river.points.len() >= 2 {
@@ -3790,11 +3871,13 @@ fn build_ambient_spawns(
     }
 
     tracing::info!(
-        "ambient creatures: {} butterflies ({} variants, {} attempts), {} pasture cows, {} shore crabs",
+        "ambient creatures: {} butterflies ({} variants, {} attempts), {} pasture cows, {} monkeys, {} parrots, {} shore crabs",
         butterfly_count,
         butterflies.len(),
         butterfly_attempts,
         cow_count,
+        monkey_count,
+        parrot_count,
         crab_count
     );
     spawns
@@ -5836,18 +5919,6 @@ pub fn model_vertex_scaled(model: &Model, i: usize, base: Vec3, rot: Mat3, scale
         -(model.vertex_y[i] as f32),
         model.vertex_z[i] as f32,
     ) * scale;
-    base + rot * local
-}
-
-pub fn model_vertex_animated(
-    positions: &[[f32; 3]],
-    i: usize,
-    base: Vec3,
-    rot: Mat3,
-    scale: f32,
-) -> Vec3 {
-    let p = positions.get(i).copied().unwrap_or([0.0; 3]);
-    let local = Vec3::new(p[0], -p[1], p[2]) * scale;
     base + rot * local
 }
 

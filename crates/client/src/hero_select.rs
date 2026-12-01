@@ -1092,6 +1092,8 @@ pub(crate) mod tests {
             stop_time: None,
             stride: 0.0,
             bounce: 1.0,
+            gait: crate::champion::Gait::Stride,
+            step_lift: 0.0,
             weapon: None,
         }
     }

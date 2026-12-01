@@ -1,0 +1,156 @@
+# MOBA design notes
+
+Working notes from the 2026-12-01 feel pass. The goal was to round out the
+match experience rather than add another system: make movement read as
+character, make a signature ability read as a swoop, give the losing side a
+brake, and give the game an audio identity without shipping a single asset.
+
+Every asset named here is read from the pinned OSRS cache at runtime. No cache
+bytes, images, models, sounds or music are committed.
+
+## What the genre says
+
+- **Weight is movement plus follow-through.** A heavy body is read from a
+  longer turn and wind-up, a low centre of gravity, a committed stop and
+  impact feedback (dust, compression, sound) — not from a lower speed alone.
+  The animation literature is blunt about it: fast, low-effort action reads as
+  light; force reads through longer anticipation and a heavier recovery.
+  (Theseus, *Making a Game Character Move*, 4.2; Animotionx, *Gameplay
+  Animation*; Egmatic, *Game Feel*.)
+- **Readability beats realism.** At MOBA camera distance a body is about
+  80–150 pixels tall. Silhouette, arcs and VFX do the work; a flat one-axis
+  motion disappears. Curved paths, stretch and a landing hold read from every
+  angle. (Theseus character-design thesis; Animotionx, *Readable Silhouette*;
+  Runescape reference: the original swing arc was deliberately kept visible.)
+- **A snowball needs an explicit brake.** A lead should be spendable, and the
+  losing team needs an earned way back. The standard valves are first-blood
+  gold, a growing bounty on the leader, and a shutdown payout when the spree
+  ends. Riot's own framing: comebacks must be earned by the winning team's
+  mistakes, never granted. (Riot, *Quick Gameplay Thoughts: Comeback
+  Mechanics*; LoL Wiki, *Champion gold bounties*; Dota 2 comeback guides.)
+- **Audio is half the feedback.** A hit or a footfall with no sound barely
+  registers; a well-timed layer turns an interaction into an event. Music
+  should change with the screen and the match state, not loop forever.
+  (Egmatic; GameSoundCon-style layered feedback.)
+- **Ambient life sells the world.** Non-combat creatures give the eye motion
+  to read scale, biome and mood without adding a rule. They must never be
+  targetable, damageable or show plates.
+
+## What this pass changed
+
+| Area | Change | Where |
+|---|---|---|
+| Heavy movement | Convex weight curve; turn/accel/stop up ~25% at the top | `champion.rs`, `docs/MOVEMENT.md` |
+| Heavy movement | Stomp gait: body compression, dust, ground stain, missing heavy thud | `motion.rs`, `animated.rs`, `data/sounds.json` |
+| Monkey movement | `weight` 82 → 18, bound gait, 58-unit leap, 300-unit stride | `data/champions/monkey.json` |
+| Monkey movement | Squash/stretch around the feet, leaves and landing sound on every bound | `motion.rs`, `animated.rs` |
+| Vine Swing | 1500 → 1900 units, 1700 → 1250 speed, lower vine and flatter arc | `animated/awowogei.rs`, `data/champions/monkey.json` |
+| Vine Swing | Leaf trail along the swoop; preview still full length | `animated/awowogei.rs` |
+| Comeback | First blood pays +100; shutdown pays 100 + 50 per kill past 3 | `animated.rs`, `animated/score.rs` |
+| Comeback | Kill-streak titles and feed lines: Killing Spree, Rampage, Unstoppable, Godlike, Legendary | `animated.rs` |
+| Audio | Cache MIDI decoder (index 6 and 11) and a streaming synth | `crates/cache/src/music.rs`, `crates/client/src/music.rs` |
+| Audio | Mood music: menu, hero select, Karamja Jam match, victory, defeat; cache fanfares for first blood, streaks, shutdowns, structures | `data/music.json`, `audio.rs` |
+| Ambience | 14 cache monkeys and 12 cache parrots wandering off-lane | `scene.rs`, `animated.rs` |
+
+## Why those numbers
+
+### Heavy champions
+
+The old curve was linear: weight 90 gave a 0.47 s half-turn and 0.21 s stop,
+which was not far enough from a weight 50 champion to feel like a different
+creature. The new curve is convex. At weight 90 a champion now takes 0.58 s to
+come round, 0.39 s to reach top speed and 0.29 s to stop. The top of the
+roster is clearly a different class of body.
+
+The stomp gait puts the weight into the landing, not into a hop. A heavy
+champion lifts only a few units and compresses 5.5% on each footfall; dust and
+a low thud carry the rest. This follows the animation principle that impact
+and follow-through read as mass.
+
+### Monkey King
+
+The monkey was on weight 82, which made the acrobat the second-heaviest hero
+in the game. It is now 18. Its bound is one long airborne hump per 300-unit
+stride at 420 speed (about 0.7 s per bound), peaking at 58 world units. The
+body stretches 11% on take-off and squashes 11% on landing; the landing emits
+leaves, a small stain and a soft cache thud. A normal stride's two small hops
+would read as running; one long hump per stride reads as leaping.
+
+The Vine Swing was a 1500-unit, high, fast arc (1700 speed, 760-unit vine
+hang). It is now a 1900-unit low swoop at 1250 speed with a 420-unit hang and
+a flatter lift term. It still climbs only where the terrain demands it. The
+trade is deliberate: a little less top speed for a much longer ride and a
+lower, more readable curve.
+
+The swing's ground preview remains full length and the cursor only aims. The
+ability is a long, committed, visible arc, which is what gives opponents
+something to answer.
+
+### Comeback valve
+
+- First hero kill: +100 gold to the killer, announced and fed.
+- A hero on 3+ kills: the kill pays an extra 100, plus 50 for every kill past
+  the third, to the killer. The victim's streak resets.
+- Streak titles (Killing Spree at 3, Rampage at 5, Unstoppable at 7, Godlike
+  at 9, Legendary at 12) are announcements and feed lines, not extra power.
+
+This is intentionally a *personal* bounty, like modern League and Dota, not a
+team-wide payout. It keeps the leading player honest and gives the trailing
+team a concrete target, without turning one kill into a team gold swing.
+
+### Audio
+
+`crates/cache/src/music.rs` reconstructs a standard MIDI file from the cache's
+column-oriented packed music (the OpenRS `Track.java` algorithm). The client
+parses that MIDI and streams it through a small oscillator bank — plucked,
+bowed, blown, struck and noise voices — at 22,050 Hz. There is no sample bank
+to ship and no rendered file to store; a four-minute track costs a parsed note
+list and a handful of live voices.
+
+Picks in `data/music.json`:
+
+| Screen | Cache track | Name |
+|---|---|---|
+| Main menu | 6 / 0 | Born to Do This |
+| Hero select | 6 / 16 | Scape Main |
+| Match | 6 / 362 | Karamja Jam |
+| Victory | 6 / 528 | Victory is Mine |
+| Defeat | 6 / 331 | Scape Sad |
+| First blood | 11 / 9 | First Blood |
+| Kill streak | 11 / 3 | Kill Streak |
+| Shutdown | 11 / 10 | Shutdown |
+| Structure | 11 / 12 | Objective |
+
+The source tracks and names are from the pinned cache's music list. Only the
+ids and names are authored in the repo; the audio itself is read from the
+cache.
+
+## What to watch in play
+
+- Does a heavy champion feel heavy **without** looking at the stat sheet? If
+  the answer is no, the next lever is turn time, not dust.
+- Does a monkey bound read as a leap at the default camera, or as a floating
+  walk? If it floats, raise `step_lift` before raising `bounce`.
+- Does the long swoop still land where the player aimed? The landing falls
+  back along the line when blocked; check trees and river banks.
+- Do first blood and shutdowns arrive before the player can read the score?
+  The announcement is four seconds; shorten it if it obscures a fight.
+- Is music audible under a teamfight? It fades in at 22% linear; use
+  `--no-music` for A/B.
+- Do the ambient monkeys and parrots read as wildlife, not units? They must
+  never gain plates, health bars or targeting.
+
+## Next logical steps
+
+1. **Assist gold.** Shutdowns are personal; assists still only count for the
+   scoreboard. A capped assist share (50% of base) is the next comeback lever.
+2. **Objective bounty UI.** The bounty is only in the feed today. A small gold
+   tag on the scoreboard row would make the target legible before a fight.
+3. **Low-health feedback.** A heartbeat/vignette at 25% health; the death
+   grade already exists in the post pass.
+4. **More gait roles.** Wing-flap for Kree, a run cycle for the Ranger, and a
+   heavy Greegree form with its own stomp.
+5. **Music by region and combat.** Karamja Jam is a good match bed, but a
+   biome-aware or combat-intensity layer would follow the MOBA pacing better.
+6. **Movement lab.** Play the five drills from `MOVEMENT.md` with the monkey
+   and a heavy, then write the tuned values back into the champion files.

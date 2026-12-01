@@ -176,6 +176,11 @@ it to see where load time goes before optimising.
   play. With `--fixed-dt 0.016667`: frame ~350 catches the grab, ~392 the
   top of the swing and ~428 the landing.
 - `--mute`: no sound. `--shots` and `--benchmark` are always silent.
+- `--no-music`: keep sound effects but leave the cache music bed off. The
+  bed follows the screen: menu, hero select, match, victory or defeat.
+- `rift-tools music ID --out track.mid` rebuilds a standard MIDI file from
+  cache index 6. `--index 11` dumps a fanfare instead. `music-list` decodes
+  every group and reports failures and track counts.
 - `rift-tools sound ID --out sound.wav` decodes a cache sound effect,
   prints its instruments and writes it as a WAV to audition.
   `rift-tools sounds` decodes all of them and lists every animation

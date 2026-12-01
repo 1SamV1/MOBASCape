@@ -24,7 +24,11 @@
   "e_shield": 120,
   "w_distance": 768,
   "walk_sway": 0.0,
-  "weight": 82,
+  "weight": 18,
+  "gait": "bound",
+  "step_lift": 58,
+  "bounce": 1.6,
+  "stride": 300,
   "walk_arm": 0.0,
   "attack_windup": 0.3,
   "armor": 30.0,
@@ -61,24 +65,24 @@
     {
       "key": "W",
       "name": "VINE SWING",
-      "description": "A long vine drops from the canopy. The king leaps on and swings far toward the cursor, gathering speed until he flies at full tilt. At max rank it holds two charges.",
-      "damage_note": "Always full range; untargetable until 0.5 s after landing",
+      "description": "A long vine drops from the canopy. The king leaps on and swoops low and far toward the cursor, sweeping just over the ground before landing. At max rank it holds two charges.",
+      "damage_note": "A long, low swoop; untargetable until 0.5 s after landing",
       "ranks": [
         {
-          "range": 1500,
+          "range": 1900,
+          "cooldown": 15
+        },
+        {
+          "range": 2000,
           "cooldown": 14
         },
         {
-          "range": 1600,
+          "range": 2100,
           "cooldown": 13
         },
         {
-          "range": 1700,
+          "range": 2200,
           "cooldown": 12
-        },
-        {
-          "range": 1800,
-          "cooldown": 11
         }
       ]
     },

@@ -17,13 +17,13 @@ pub mod score;
 mod teleport;
 mod thrall;
 
-use crate::champion::ChampionConfig;
+use crate::champion::{ChampionConfig, Gait};
 use crate::fx::{self, FxMesh};
 use crate::items::ItemConfig;
 use crate::motion::PlayerMotion;
 use crate::scene::{
     AmbientKind, CampBuff, HeightGrid, SceneData, SceneVertex, StructureKind, WorldCollision,
-    model_dominant_texture, model_vertex_animated,
+    model_dominant_texture,
 };
 
 /// Highest champion level.
@@ -956,6 +956,8 @@ pub struct AnimatedScene {
     /// The player's basic-attack release sound, by combat class.
     player_release_sound: &'static str,
     pub sound_cues: Vec<crate::audio::SoundCue>,
+    /// Short cache fanfares for first blood, streaks and objectives.
+    pub jingle_cues: Vec<&'static str>,
     rng_state: u32,
     pub effects: Vec<Effect>,
     /// Billboard sparks emitted by abilities, impacts and deaths.
@@ -1128,6 +1130,8 @@ impl AnimatedScene {
                 AmbientKind::Butterfly => 92.0,
                 AmbientKind::Cow => 46.0,
                 AmbientKind::Crab => 26.0,
+                AmbientKind::Monkey => 170.0,
+                AmbientKind::Parrot => 130.0,
             };
             let mut unit = load_unit(
                 &mut assets,
@@ -1546,6 +1550,7 @@ impl AnimatedScene {
                 "ranged_release"
             },
             sound_cues: Vec::new(),
+            jingle_cues: Vec::new(),
             rng_state: 0x9E37_79B9,
             effects: Vec::new(),
             particles: Vec::new(),
@@ -2269,7 +2274,51 @@ impl AnimatedScene {
         unit.yaw = result.yaw;
         unit.moving = result.moving;
         unit.motion = Some(motion);
+        if result.footfall > 0.0 {
+            self.player_footfall(result.footfall);
+        }
         Some(result)
+    }
+
+    /// Dust, leaves and a landing sound under the player's footfall. This is
+    /// drawing and audio only: the step itself is already in the simulation
+    /// position, and nothing here can move a champion or a hitbox.
+    fn player_footfall(&mut self, strength: f32) {
+        let pi = self.player_index;
+        let gait = self
+            .units
+            .get(pi)
+            .and_then(|unit| unit.motion.as_ref())
+            .map_or(Gait::Stride, |motion| motion.gait());
+        let pos = self.units[pi].pos + Vec3::Y * 6.0;
+        match gait {
+            Gait::Bound => {
+                self.emit_burst(pos, [120, 170, 80], 7, 170.0, 16.0, 0.4);
+                self.emit_burst(pos, [190, 170, 110], 3, 90.0, 10.0, 0.25);
+                self.add_decal(pos, 34.0, [58, 78, 40], 1.0);
+                self.play_shared_sound("monkey_land", pos);
+            }
+            Gait::Stomp => {
+                let count = (4.0 + strength * 8.0) as usize;
+                self.emit_burst(pos, [150, 135, 102], count, 190.0, 14.0, 0.5);
+                self.add_decal(pos, 60.0 + 40.0 * strength, [66, 58, 46], 1.8);
+                // Graardor and K'ril already carry a footstep in their walk
+                // clip; the other heavies get the same thud from here.
+                let has_walk_sound = self.units[pi]
+                    .walk
+                    .as_ref()
+                    .is_some_and(|walk| !walk.sequence.sounds.is_empty());
+                if !has_walk_sound {
+                    self.play_shared_sound("heavy_step", pos);
+                }
+            }
+            Gait::Stride => {
+                if strength > 0.28 {
+                    self.emit_burst(pos, [140, 128, 98], 3, 120.0, 10.0, 0.35);
+                }
+            }
+            Gait::Glide => {}
+        }
     }
 
     /// Follow the player's A* path with the weighted motor. Waypoints are
@@ -4339,9 +4388,15 @@ impl AnimatedScene {
         let home = unit.home;
 
         // Cows graze for roughly half of their cycle and only amble between
-        // nearby patches. Butterflies stay in constant fluttering motion.
+        // nearby patches. Monkeys sit and groom between short trooping runs;
+        // butterflies and parrots stay in constant motion.
         if kind == AmbientKind::Cow && (time * 0.45 + phase).sin() < 0.1 {
             unit.moving = false;
+            return;
+        }
+        if kind == AmbientKind::Monkey && (time * 0.33 + phase).sin() < -0.25 {
+            unit.moving = false;
+            unit.pos.y = height.height_at(unit.pos.x, unit.pos.z);
             return;
         }
 
@@ -4349,6 +4404,8 @@ impl AnimatedScene {
             AmbientKind::Butterfly => (55.0 + (unit.ambient_seed % 5) as f32 * 22.0, 92.0, 30.0),
             AmbientKind::Cow => (4.5 * 128.0, 46.0, 0.0),
             AmbientKind::Crab => (1.2 * 128.0, 26.0, 0.0),
+            AmbientKind::Monkey => (3.5 * 128.0, 170.0, 0.0),
+            AmbientKind::Parrot => (2.4 * 128.0, 130.0, 150.0),
         };
         let target = home
             + Vec3::new(
@@ -4371,10 +4428,15 @@ impl AnimatedScene {
         } else {
             unit.moving = false;
         }
-        let flutter = if kind == AmbientKind::Butterfly {
-            hover + (time * 5.1 + phase).sin() * 9.0
-        } else {
-            0.0
+        let flutter = match kind {
+            AmbientKind::Butterfly => hover + (time * 5.1 + phase).sin() * 9.0,
+            AmbientKind::Parrot => hover + (time * 1.7 + phase).sin() * 28.0,
+            AmbientKind::Monkey if unit.moving => {
+                // A small bound between patches, not a glide.
+                (time * 6.5 + phase).sin().abs() * 14.0
+            }
+            AmbientKind::Monkey => 0.0,
+            _ => 0.0,
         };
         unit.pos.y = height.height_at(unit.pos.x, unit.pos.z) + flutter;
     }
@@ -5045,6 +5107,14 @@ impl AnimatedScene {
             );
         }
         let (reward_xp, reward_gold) = self.kill_reward(index, target_kind);
+        // The victim's streak is read before the score book resets it. The
+        // kill credit (and therefore who gets a shutdown) is decided below,
+        // when minion or tower finishes are credited to the last hero.
+        let victim_streak = if target_kind.is_champion() {
+            self.score.get(index).streak
+        } else {
+            0
+        };
         if attacker_team == 0 && hero_aggressor {
             self.grant_reward(reward_xp, reward_gold);
             let gold = if reward_xp > 0.0 { reward_gold } else { 0 };
@@ -5089,7 +5159,10 @@ impl AnimatedScene {
             self.units[a].kind.is_champion() && self.units[a].team != self.units[index].team
         });
         if target_kind.is_champion() {
-            self.score.hero_died(index, hero_killer);
+            let credit = self.score.hero_died(index, hero_killer);
+            let shutdown = victim_streak >= 3 && credit.killer.is_some();
+            self.pay_kill_bonus(index, credit);
+            self.announce_hero_kill(index, credit, shutdown, victim_streak);
         } else if matches!(target_kind, UnitKind::MeleeMinion | UnitKind::RangedMinion)
             && let Some(hero) = hero_killer
         {
@@ -5107,6 +5180,14 @@ impl AnimatedScene {
         if target_kind.is_structure() {
             let pos = self.units[index].pos;
             self.play_shared_sound("structure_fall", pos);
+            let player_team = self.units[self.player_index].team;
+            if attacker_team == player_team {
+                let what = short_unit_name(target_kind);
+                if !self.announcement_pinned && !self.jingle_cues.contains(&"objective") {
+                    self.announcement = Some((format!("{what} DESTROYED"), 3.0));
+                    self.jingle_cues.push("objective");
+                }
+            }
         }
         match target_kind {
             UnitKind::Nexus => {
@@ -5204,6 +5285,118 @@ impl AnimatedScene {
             let player = &self.units[self.player_index];
             let pos = player.pos + Vec3::Y * (player.bar_height + 140.0);
             self.gold_pop(pos, bounty);
+        }
+    }
+
+    /// First blood and shutdown gold, paid to the hero the score book
+    /// credits (including a minion or tower finish that a hero set up).
+    fn pay_kill_bonus(&mut self, victim: usize, credit: score::KillCredit) {
+        let Some(killer) = credit.killer else {
+            return;
+        };
+        let mut bonus = 0u32;
+        if credit.first_blood {
+            bonus += FIRST_BLOOD_GOLD;
+        }
+        if credit.victim_streak >= 3 {
+            bonus += shutdown_gold(credit.victim_streak);
+        }
+        if bonus == 0 {
+            return;
+        }
+        let player = killer == self.player_index;
+        let team = self.units[killer].team;
+        self.units[killer].gold = self.units[killer].gold.saturating_add(bonus);
+        if player {
+            let pos = self.units[victim].pos + Vec3::Y * (self.units[victim].bar_height + 300.0);
+            self.gold_pop(pos, bonus);
+        }
+        tracing::info!("gold: team {team} hero {killer} earns {bonus} first-blood/shutdown bonus");
+    }
+
+    /// A hero kill's centre announcement, kill feed line and fanfare. Only
+    /// events the player can see or needs to know about speak: first blood,
+    /// the player's own streak, a shutdown, and enemy streaks high enough to
+    /// be a threat.
+    fn announce_hero_kill(
+        &mut self,
+        victim: usize,
+        credit: score::KillCredit,
+        shutdown: bool,
+        victim_streak: u32,
+    ) {
+        let Some(killer) = credit.killer else {
+            if shutdown {
+                self.kill_feed
+                    .push((format!("{victim_streak} STREAK SHUT DOWN"), 8.0));
+            }
+            return;
+        };
+        let player_team = self.units[self.player_index].team;
+        let killer_team = self.units[killer].team;
+        let killer_name = self
+            .bot_of(killer)
+            .map(|bot| bot.name.clone())
+            .unwrap_or_else(|| short_unit_name(self.units[killer].kind).to_string());
+        let victim_name = self
+            .bot_of(victim)
+            .map(|bot| bot.name.clone())
+            .unwrap_or_else(|| short_unit_name(self.units[victim].kind).to_string());
+        let player_involved = killer == self.player_index || victim == self.player_index;
+        let ally = killer_team == player_team;
+        let mut announce = None;
+        let mut jingle = None;
+
+        if credit.first_blood {
+            announce = Some(format!(
+                "FIRST BLOOD! {killer_name} SLAIN {victim_name} (+{FIRST_BLOOD_GOLD})"
+            ));
+            jingle = Some("first_blood");
+            self.kill_feed.push((
+                format!("FIRST BLOOD: {killer_name} SLAIN {victim_name}"),
+                8.0,
+            ));
+        }
+        if shutdown {
+            if ally && killer == self.player_index {
+                announce = Some(format!(
+                    "SHUTDOWN! +{} BOUNTY",
+                    shutdown_gold(victim_streak)
+                ));
+            } else if victim == self.player_index {
+                announce = Some(format!(
+                    "SHUTDOWN! {killer_name} ENDED YOUR {victim_streak} STREAK"
+                ));
+            }
+            jingle = Some("shutdown");
+            self.kill_feed.push((
+                format!("SHUTDOWN: {killer_name} SLAIN {victim_name} ({victim_streak})"),
+                8.0,
+            ));
+        } else if let Some(title) = streak_title(credit.killer_streak) {
+            if killer == self.player_index {
+                announce = Some(format!("{title}!"));
+            } else if ally {
+                self.kill_feed
+                    .push((format!("{killer_name} IS {title}"), 8.0));
+            } else if credit.killer_streak >= 5 {
+                self.kill_feed
+                    .push((format!("ENEMY {killer_name} IS {title}"), 8.0));
+            }
+            if player_involved || credit.killer_streak >= 5 {
+                jingle = Some("kill_streak");
+            }
+        }
+
+        if let Some(text) = announce {
+            if !self.announcement_pinned {
+                self.announcement = Some((text, 4.0));
+            }
+        }
+        if let Some(name) = jingle {
+            if !self.jingle_cues.contains(&name) {
+                self.jingle_cues.push(name);
+            }
         }
     }
 
@@ -7093,10 +7286,32 @@ fn reward_for(kind: UnitKind) -> (f32, u32) {
     }
 }
 
+/// The first hero kill of the match pays this much extra to the killer.
+const FIRST_BLOOD_GOLD: u32 = 100;
+
 /// A region boss's last-hit gold, 275 to 325: the `n`th boss kill of the
 /// match steps through the range in a scrambled order.
 fn boss_gold(n: u32) -> u32 {
     275 + (n.wrapping_mul(29).wrapping_add(17)) % 51
+}
+
+/// Shutdown gold for ending a hero's streak: 3 kills pays 100, and each kill
+/// beyond that adds 50. This is a comeback lever: the bigger the spree, the
+/// more the other team can take back by stopping it.
+fn shutdown_gold(streak: u32) -> u32 {
+    100 + streak.saturating_sub(3) * 50
+}
+
+/// The name a kill streak earns in the kill feed and centre announcement.
+fn streak_title(streak: u32) -> Option<&'static str> {
+    match streak {
+        3..=4 => Some("KILLING SPREE"),
+        5..=6 => Some("RAMPAGE"),
+        7..=8 => Some("UNSTOPPABLE"),
+        9..=11 => Some("GODLIKE"),
+        12.. => Some("LEGENDARY"),
+        _ => None,
+    }
 }
 
 /// Gold every hero of the destroying side gets for a structure, whoever
@@ -7708,6 +7923,22 @@ fn append_unit(scene: &mut AnimatedScene, unit: &AnimatedUnit, positions: &[[f32
     append_unit_model(scene, unit, &unit.model, positions);
 }
 
+/// A posed cache-model vertex with separate horizontal and vertical scale,
+/// so a bound can stretch on take-off and squash on landing while the feet
+/// stay on the ground.
+fn posed_vertex(
+    positions: &[[f32; 3]],
+    i: usize,
+    base: Vec3,
+    rot: Mat3,
+    scale_xz: f32,
+    scale_y: f32,
+) -> Vec3 {
+    let p = positions.get(i).copied().unwrap_or([0.0; 3]);
+    let local = Vec3::new(p[0] * scale_xz, -p[1] * scale_y, p[2] * scale_xz);
+    base + rot * local
+}
+
 fn append_unit_model(
     scene: &mut AnimatedScene,
     unit: &AnimatedUnit,
@@ -7734,13 +7965,20 @@ fn append_unit_model(
         0.0
     };
     let scale = unit.scale * (1.0 - 0.30 * death);
+    let stretch = unit
+        .motion
+        .as_ref()
+        .map_or(1.0, |motion| motion.stretch())
+        .clamp(0.78, 1.28);
+    let scale_y = scale * stretch;
+    let scale_xz = scale * (1.0 + (1.0 - stretch) * 0.55);
     let origin = unit.pos
         + Vec3::Y * (unit.motion.as_ref().map_or(0.0, |motion| motion.lift) - 72.0 * death);
 
     for (face_idx, &[a, b, c]) in model.faces.iter().enumerate() {
-        let pa = model_vertex_animated(positions, a as usize, origin, rot, scale);
-        let pb = model_vertex_animated(positions, b as usize, origin, rot, scale);
-        let pc = model_vertex_animated(positions, c as usize, origin, rot, scale);
+        let pa = posed_vertex(positions, a as usize, origin, rot, scale_xz, scale_y);
+        let pb = posed_vertex(positions, b as usize, origin, rot, scale_xz, scale_y);
+        let pc = posed_vertex(positions, c as usize, origin, rot, scale_xz, scale_y);
 
         let mut normal = (pb - pa).cross(pc - pa).normalize_or_zero();
         if normal.length_squared() < 1e-8 {
@@ -7804,7 +8042,7 @@ fn append_unit_model(
         }
 
         let ao_at = |p: Vec3| {
-            (0.74 + 0.26 * ((p.y - origin.y).max(0.0) / (scale * 220.0)).clamp(0.0, 1.0))
+            (0.74 + 0.26 * ((p.y - origin.y).max(0.0) / (scale_y * 220.0)).clamp(0.0, 1.0))
                 .clamp(0.66, 1.0)
         };
         let mut va = SceneVertex::new(pa, normal, rgb);
@@ -8091,6 +8329,20 @@ mod tests {
         // Brood Venom grows with the hero: 6 a second at level 1, 42 at 25.
         assert_eq!(BROOD_VENOM_BASE, 6.0);
         assert_eq!(BROOD_VENOM_BASE + BROOD_VENOM_PER_LEVEL * 24.0, 42.0);
+    }
+
+    #[test]
+    fn a_streak_pays_a_growing_shutdown_and_names_its_tiers() {
+        assert_eq!(shutdown_gold(3), 100);
+        assert_eq!(shutdown_gold(4), 150);
+        assert_eq!(shutdown_gold(7), 300);
+        assert_eq!(streak_title(2), None);
+        assert_eq!(streak_title(3), Some("KILLING SPREE"));
+        assert_eq!(streak_title(5), Some("RAMPAGE"));
+        assert_eq!(streak_title(7), Some("UNSTOPPABLE"));
+        assert_eq!(streak_title(9), Some("GODLIKE"));
+        assert_eq!(streak_title(12), Some("LEGENDARY"));
+        assert_eq!(FIRST_BLOOD_GOLD, 100);
     }
 
     #[test]

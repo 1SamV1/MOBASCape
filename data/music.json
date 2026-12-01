@@ -1,0 +1,13 @@
+{
+  "menu": { "index": 6, "track": 0, "name": "Born to Do This" },
+  "select": { "index": 6, "track": 16, "name": "Scape Main" },
+  "match_track": { "index": 6, "track": 362, "name": "Karamja Jam" },
+  "victory": { "index": 6, "track": 528, "name": "Victory is Mine" },
+  "defeat": { "index": 6, "track": 331, "name": "Scape Sad" },
+  "jingles": {
+    "first_blood": { "index": 11, "track": 9, "name": "First Blood" },
+    "kill_streak": { "index": 11, "track": 3, "name": "Kill Streak" },
+    "shutdown": { "index": 11, "track": 10, "name": "Shutdown" },
+    "objective": { "index": 11, "track": 12, "name": "Objective" }
+  }
+}

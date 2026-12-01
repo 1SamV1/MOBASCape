@@ -1,15 +1,18 @@
 # Movement
 
-Status: **design proposed; locomotion implemented for the player's champion.**
+Status: **design proposed; locomotion and gaits implemented for the player's
+champion.**
 
-Built so far (`crates/sim/src/motion.rs`, `crates/client/src/movement.rs`):
+Built so far (`crates/sim/src/motion.rs`, `crates/client/src/motion.rs`):
 turn time, acceleration time, stopping time, the slow-while-turning rule, the
 30 Hz integer tick with drawing between ticks, and a walk cycle driven by
 distance. An attack now waits until the champion has turned to face its
 target.
 
-Also built: a hidden `weight` per champion that sets the timings, and a
-drawing-only spring in the step of light champions.
+Also built: a hidden `weight` per champion that sets the timings, a
+drawing-only spring in the step of light champions, and three gaits (stride,
+bound, stomp) plus a flyer's glide. The Monkey King bounds; heavy champions
+stomp, compress and kick dust; footfalls carry body squash and landing dust.
 
 Not built yet: attack wind-up, live reload of champion files, the `--lab`
 mode, recording and replay, and any of this for minions.
@@ -73,22 +76,28 @@ New fields in `data/champions/<name>.json`, beside the existing `speed` and
   "accel_time": 0.30,
   "stop_time": 0.20,
   "attack_windup": 0.50,
-  "stride": 240
+  "stride": 240,
+  "gait": "stomp",
+  "step_lift": 8
 }
 ```
+
+`gait` is `stride` (default), `bound`, `stomp` or `glide`; `step_lift` is the
+peak height of the drawn step in world units. Neither can move a champion.
+The Monkey King sets `bound` and `step_lift: 58`; Kree sets `glide`; heavy
+champions left on `stride` resolve to `stomp` from their weight.
 
 Starting values for the three champions that exist. These are places to begin
 tuning, not measurements, and they are meant to be changed by playing.
 
 | | monkey | jad | kree |
 |---|---|---|---|
-| Role in the set | light | heavy | fast flyer |
+| Role in the set | acrobat | heavy | fast flyer |
 | `speed` | 420 (as now) | 350 | 450 (as now) |
-| `turn_time` | 0.15 | 0.45 | 0.25 |
-| `accel_time` | 0.10 | 0.30 | 0.20 |
-| `stop_time` | 0.05 | 0.20 | 0.25 |
-| `attack_windup` | 0.25 | 0.50 | 0.30 |
-| `stride` | default | default | default |
+| `weight` | 18 | 90 | 45 |
+| `gait` | bound | stomp (from weight) | glide |
+| `step_lift` | 58 | 5 | 0 |
+| `stride` | 300 | default | default |
 
 Left out, `stride` defaults to top speed times the length of the walk cycle,
 which plays the walk at its authored rate at top speed. Set it only where a
@@ -104,11 +113,15 @@ them out:
 
 | `weight` | Turn | Acceleration | Stop |
 |---|---|---|---|
-| 0 | 0.06 s | 0.04 s | 0.005 s |
-| 20 (monkey) | 0.15 s | 0.10 s | 0.05 s |
-| 42 (kree) | 0.25 s | 0.17 s | 0.25 s, set by hand |
-| 85 (jad) | 0.45 s | 0.30 s | 0.20 s |
-| 100 | 0.52 s | 0.35 s | 0.235 s |
+| 0 | 0.05 s | 0.04 s | 0.005 s |
+| 18 (monkey) | 0.14 s | 0.10 s | 0.05 s |
+| 45 (kree) | 0.30 s | 0.20 s | 0.13 s |
+| 90 (jad) | 0.58 s | 0.39 s | 0.29 s |
+| 100 | 0.65 s | 0.44 s | 0.34 s |
+
+The curve is convex on purpose: the top of the roster is noticeably heavier
+than the middle, not merely a little slower. Kree still writes a 0.25 s stop
+by hand so the flyer keeps its long glide.
 
 A new champion needs one value to feel right. Any of the three timings can
 still be written into the file to break the pattern, as Kree's long glide to a
@@ -125,15 +138,35 @@ up.
 2. **Drawing gives it a personality.** Nothing in this layer can change where
    a champion is, what it hits or what hits it.
 
-The second layer today is spring. A light champion hops on each footfall,
+The second layer today is a gait. A light champion hops on each footfall,
 takes a small dying bounce as it stops, and floats slowly at rest; a heavy one
-stays planted. The amount follows from weight (lightness squared), so the
-monkey rises about 8 world units in a step and Jad about a third of one. Its
-selection ring and bars stay on the ground, which is what makes the body read
-as lifted. `"bounce"` in the champion file scales it: 0 turns it off.
+stays planted and compresses on each landing. The amount follows from weight
+(lightness squared), so a stride is a small spring and `bounce` scales it: 0
+turns it off.
+
+On top of that, a champion can choose a gait:
+
+- **Bound** (Monkey King, Big Frog): one long airborne hump per stride instead
+  of two small hops. The body stretches on take-off, hangs at the apex and
+  squashes into the landing; leaves and a soft thud mark each landing. The
+  monkey's 300-unit stride at 420 speed bounds about every 0.7 s and rises
+  roughly 58 world units.
+- **Stomp** (heavy champions, resolved from weight 80+): feet stay low; the
+  weight is sold by a short body compression on each footfall, a dust puff and
+  a ground stain. Graardor and K'ril already carry a footstep in their walk
+  clip; the other heavies get the shared heavy thud.
+- **Glide** (Kree): no step spring at all; the flyer keeps its authored stop
+  time and floats level.
+- **Stride**: the original two-footfall walk spring.
+
+Selection rings and bars stay on the ground while the body lifts, which is
+what makes the bound read as airborne. The body's squash is drawn around the
+feet, so a landing compresses the silhouette without sinking it into the
+ground. All of it is drawing and audio: the simulation sees none of it.
 
 The agile and the heavy should be opposites on both layers: the monkey quick
-to pivot and barely touching the ground, Jad deliberate and rooted.
+to pivot, airborne between every step; Jad deliberate, rooted and heavy on
+each footfall.
 
 ## Rules for the implementation
 
