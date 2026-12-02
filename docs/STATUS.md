@@ -1,6 +1,29 @@
 # Status
 
-Last updated: Aegis HUD and a combat music layer, 2026-12-02.
+Last updated: Ahrim the Blighted, an anti-sustain mage, 2026-12-02.
+
+## 2026-12-02 — Ahrim the Blighted joins the roster
+
+- **A new MAGIC champion** built around anti-sustain: `Ahrim the Blighted`
+  (cache NPC 1672, model 6668, idle 813, walk 1205, attack 1162) is a
+  ranged blight mage. His basic attacks apply **Blighted touch**: healing
+  is halved and venom ticks for 4 seconds.
+- **Kit.** **Rot Bolt** (Q) is a poisoning skillshot that splits through
+  every enemy at max rank. **Blighted Ground** (W) is a slowing,
+  heal-cutting rot patch. **Soul Leech** (E) drains a target, heals Ahrim
+  and shields him at max rank. **Blightstorm** (R) is a three-pulse
+  (five at max rank) area storm that leaves a lingering blight at mastery.
+- **Balance.** The first paper pass flagged low ability damage and then
+  high late burst; the shipped numbers put him at 590 effective health,
+  20 ability DPS and 320 burst at level 1, and 1,496 / 90 / 1,006 at
+  level 25. The report flags none of his numbers.
+- **Recommended build** keyed to `AHRIM`; he is picked up automatically by
+  hero select, bots and the balance report.
+- Checked: `cargo test -p rift-client` 265 passed, 4 ignored, 0 failed.
+  `--champion ahrim --demo-abilities --demo-level 25` cast all four
+  abilities and the model rendered at the camp. Not yet checked by a
+  person in a 5v5, and his Q pierce / R pulse visuals still need a feel
+  pass.
 
 ## 2026-12-02 — Aegis HUD and a combat music layer
 

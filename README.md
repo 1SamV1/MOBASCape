@@ -8,7 +8,7 @@ designed for fast-paced low-team-count matches.
 > steps A, B and 1 through 15 assembled for review**. The cache reader,
 > terrain/location/model/sequence decoders, animated NPCs, a 5x5 Karamja block,
 > A* pathfinding with collision, hold-to-steer, a bitmap-font HUD, auto-attacks,
-> a Q/W/E/R kit with mana/cooldowns/XP/gold, nineteen data-driven champions, a
+> a Q/W/E/R kit with mana/cooldowns/XP/gold, twenty data-driven champions, a
 > 130-item OSRS shop with cache-baked icons, tooltips and six inventory slots,
 > passive gold and
 > fountain healing, three lanes with towers/inhibitors/shielded nexus,

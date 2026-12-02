@@ -62,6 +62,29 @@ straight tunnel that can be body-blocked or punished on the landing. The
 W max-rank furrow and the R max-rank burning furrow are the mastery
 rewards; they turn a clean engage into a zone the enemy has to walk around.
 
+## The 2026-12-02 fourth pass: an answer to healing
+
+The last two item passes added a lot of sustain: regeneration, lifesteal,
+second life and a cleanse. That is healthy until every fight becomes two
+teams out-sustaining each other. The genre's standard answer is not more
+damage but **anti-heal and damage over time** — a threat the support has to
+spend a cooldown to answer, and a reason to buy the cleanse.
+
+Ahrim the Blighted is that threat. His basic attacks apply a short heal cut
+and venom, his Q and W spread it at range, his E turns the drain into
+personal sustain, and his R makes a teamfight's healing window expensive.
+The counterplay is explicit: a Holy wrench cleanse, a pre-emptive shield, or
+killing him before the storm lands. He is a damage-over-time mage, so the
+paper balance model (which counts one hit per ability) undercounts his
+zones; the rank tables were tuned to clear the report's burst and DPS bands
+anyway.
+
+| Area | Change | Where |
+|---|---|---|
+| Roster | Ahrim the Blighted, BLIGHT MAGE | `data/champions/ahrim.json` |
+| Kit | Heal cut, venom, rot zone, drain, pulsing storm | `data/champions/ahrim.json` |
+| Build | `AHRIM` recommended list | `data/items/recommended.json` |
+
 ## The 2026-12-02 third pass: the Aegis in hand and music under the fight
 
 Two readability gaps remained after the results screen. The Aegis had an
@@ -326,3 +349,6 @@ alive. If one side can take it for free, the map has a problem.
     choices?
 13. **Combat mix by ear.** Check Attack 1 against hit/cast effects on the
     680M speakers; raise the match duck if the layer masks ability cues.
+14. **Ahrim feel pass.** Check the Q pierce, the W patch's readability and
+    whether the R storm's five pulses are a fight-turner or a screen
+    cleaner in a real 5v5.
