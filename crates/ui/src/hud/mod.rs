@@ -13,6 +13,7 @@ pub mod layout;
 pub mod minimap;
 pub mod objectives;
 pub mod overhead;
+pub mod result;
 pub mod sample;
 pub mod score_strip;
 pub mod scoreboard;

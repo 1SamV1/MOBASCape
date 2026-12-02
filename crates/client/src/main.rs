@@ -262,6 +262,9 @@ struct Cli {
     /// Demo: destroy an inhibitor and verify super minions plus respawn.
     #[arg(long)]
     demo_inhibitor: bool,
+    /// Demo: fill the score book and show the victory results panel.
+    #[arg(long)]
+    demo_result: bool,
     /// Graphics preset: 117hd or classic.
     #[arg(long, default_value = "117hd")]
     graphics: String,
@@ -515,6 +518,42 @@ fn main() -> Result<()> {
         let builds = bot_builds(&shop, &lineup);
         let count = animated.spawn_bots(&cache, &lineup, &builds, &height);
         tracing::info!("bots: {count} bot heroes in the match");
+    }
+    if cli.demo_result {
+        let blue: Vec<usize> = std::iter::once(animated.player_index)
+            .chain(
+                animated
+                    .bots
+                    .iter()
+                    .map(|bot| bot.unit)
+                    .filter(|&unit| animated.units[unit].team == 0),
+            )
+            .collect();
+        let red: Vec<usize> = animated
+            .bots
+            .iter()
+            .map(|bot| bot.unit)
+            .filter(|&unit| animated.units[unit].team == 1)
+            .collect();
+        if !blue.is_empty() && !red.is_empty() {
+            for (n, &attacker) in blue.iter().enumerate() {
+                let victim = red[n % red.len()];
+                animated
+                    .score
+                    .hero_hit(victim, attacker, 900.0 + n as f32 * 250.0);
+            }
+            for (n, &attacker) in red.iter().enumerate() {
+                let victim = blue[n % blue.len()];
+                animated
+                    .score
+                    .hero_hit(victim, attacker, 700.0 + n as f32 * 200.0);
+            }
+            for _ in 0..3 {
+                animated.score.hero_died(red[0], Some(blue[0]));
+            }
+            animated.match_over = Some(0);
+            tracing::info!("demo result: score book filled, victory panel up");
+        }
     }
     if cli.demo_duel || cli.demo_awowogei {
         let spawn = animated.player_pos() + Vec3::new(3.0 * 128.0, 0.0, 0.0);
@@ -1449,6 +1488,28 @@ impl ApplicationHandler for App {
                                 } else {
                                     self.lock_in();
                                 }
+                            }
+                            _ => {}
+                        }
+                    }
+                    return;
+                }
+
+                // The results panel owns Enter/Space/Esc once a nexus falls.
+                if self
+                    .animated
+                    .as_ref()
+                    .is_some_and(|animated| animated.match_over.is_some())
+                {
+                    if event.state == ElementState::Pressed {
+                        match code {
+                            KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
+                                self.play_ui_sound("skill_point");
+                                self.start_match();
+                            }
+                            KeyCode::Escape => {
+                                self.play_ui_sound("skill_point");
+                                self.back_to_menu();
                             }
                             _ => {}
                         }
@@ -4245,6 +4306,29 @@ impl App {
         let scale = placed.scale as i32;
         let mouse = (self.mouse_pos.0 as i32, self.mouse_pos.1 as i32);
 
+        // The results screen owns every click after the nexus falls.
+        if self
+            .animated
+            .as_ref()
+            .is_some_and(|animated| animated.match_over.is_some())
+        {
+            let screen = rift_ui::draw::Rect::new(0, 0, window.0 as i32, window.1 as i32);
+            match rift_ui::hud::result::action_at(screen, scale, mouse) {
+                Some(rift_ui::hud::result::ResultAction::PlayAgain) => {
+                    tracing::info!("result: play again");
+                    self.play_ui_sound("skill_point");
+                    self.start_match();
+                }
+                Some(rift_ui::hud::result::ResultAction::MainMenu) => {
+                    tracing::info!("result: main menu");
+                    self.play_ui_sound("skill_point");
+                    self.back_to_menu();
+                }
+                None => {}
+            }
+            return true;
+        }
+
         if self.shop.open {
             // Any click ends typing; a click on the box starts it again.
             self.shop.typing = false;
@@ -4892,6 +4976,10 @@ fn draw_ui_overlay(
                         shop,
                         player.match_time,
                     ));
+                }
+                // The nexus has fallen: the results screen takes over.
+                if animated.match_over.is_some() {
+                    state.result = Some(crate::ui_live::result(animated, shop, player.match_time));
                 }
                 state.allies = crate::ui_live::allies(animated);
                 state.target = crate::ui_live::target(animated, selected);

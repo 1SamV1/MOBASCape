@@ -509,6 +509,7 @@ fn base() -> HudState {
             ],
         }),
         scoreboard: None,
+        result: None,
     }
 }
 
@@ -654,6 +655,7 @@ pub fn scoreboard() -> ScoreboardState {
         assists: kda[2],
         creep_score: cs,
         gold,
+        damage: 0,
         bounty: 0,
         items: (0..items).map(|n| format!("icon.item.sample{n}")).collect(),
         portrait: None,

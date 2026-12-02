@@ -257,6 +257,8 @@ pub struct ScoreRow {
     pub creep_score: u32,
     /// Net worth: gold in hand plus what the items cost.
     pub gold: u32,
+    /// Damage this hero has dealt to enemy heroes.
+    pub damage: u32,
     /// Shutdown gold on this hero's head, 0 below a three-kill streak.
     pub bounty: u32,
     /// Theme sprite roles for up to six items, in buying order.
@@ -282,6 +284,40 @@ pub struct ScoreboardState {
 impl ScoreboardState {
     /// A team's kills are the sum of its heroes' kills, so the header and
     /// the rows can't disagree.
+    pub fn kills(rows: &[ScoreRow]) -> u32 {
+        rows.iter().map(|row| row.kills).sum()
+    }
+
+    pub fn gold(rows: &[ScoreRow]) -> u32 {
+        rows.iter().map(|row| row.gold).sum()
+    }
+}
+
+/// The end-of-match panel (roadmap 7.3): the winning side, the clock, both
+/// teams' K/D/A, CS, gold, item icons and hero damage, plus Play again and
+/// Main menu. It is drawn over the frozen match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchResultState {
+    /// True when the local player's team won.
+    pub won: bool,
+    pub clock: String,
+    pub blue: Vec<ScoreRow>,
+    pub red: Vec<ScoreRow>,
+    /// The best line of the match: (blue team, row index).
+    pub mvp: Option<(bool, usize)>,
+}
+
+impl MatchResultState {
+    /// The largest damage figure on either team, for the bar scale.
+    pub fn damage_peak(&self) -> u32 {
+        self.blue
+            .iter()
+            .chain(self.red.iter())
+            .map(|row| row.damage)
+            .max()
+            .unwrap_or(0)
+    }
+
     pub fn kills(rows: &[ScoreRow]) -> u32 {
         rows.iter().map(|row| row.kills).sum()
     }
@@ -433,6 +469,8 @@ pub struct HudState {
     pub death: Option<DeathState>,
     /// Shown while Tab is held.
     pub scoreboard: Option<ScoreboardState>,
+    /// Shown when the nexus has fallen.
+    pub result: Option<MatchResultState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

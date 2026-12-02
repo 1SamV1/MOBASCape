@@ -25,6 +25,8 @@ pub struct HeroScore {
     pub cs: u32,
     /// Kills in a row without dying (a killing spree).
     pub streak: u32,
+    /// Damage this hero has dealt to enemy heroes, for the results screen.
+    pub damage: u32,
 }
 
 /// What a hero's death did to the score book.
@@ -68,10 +70,14 @@ impl ScoreBook {
         self.scores.entry(unit).or_default()
     }
 
-    /// Hero `attacker` damaged enemy hero `victim`.
-    pub fn hero_hit(&mut self, victim: usize, attacker: usize) {
+    /// Hero `attacker` damaged enemy hero `victim` for `amount`.
+    pub fn hero_hit(&mut self, victim: usize, attacker: usize, amount: f32) {
         if victim == attacker {
             return;
+        }
+        if amount > 0.0 {
+            let score = self.entry(attacker);
+            score.damage = score.damage.saturating_add(amount.round() as u32);
         }
         self.hits
             .retain(|hit| !(hit.victim == victim && hit.attacker == attacker));
@@ -145,9 +151,9 @@ mod tests {
     #[test]
     fn the_last_hitter_kills_and_the_other_hitters_assist() {
         let mut book = ScoreBook::default();
-        book.hero_hit(9, 1);
-        book.hero_hit(9, 2);
-        book.hero_hit(9, 3);
+        book.hero_hit(9, 1, 10.0);
+        book.hero_hit(9, 2, 20.0);
+        book.hero_hit(9, 3, 30.0);
         let credit = book.hero_died(9, Some(2));
         assert_eq!(credit.killer, Some(2));
         assert!(credit.first_blood);
@@ -158,15 +164,18 @@ mod tests {
         assert_eq!(book.get(1).assists, 1);
         assert_eq!(book.get(3).assists, 1);
         assert_eq!(book.get(2).assists, 0);
+        assert_eq!(book.get(1).damage, 10);
+        assert_eq!(book.get(2).damage, 20);
+        assert_eq!(book.get(3).damage, 30);
         assert_eq!(book.get(9).deaths, 1);
     }
 
     #[test]
     fn a_tower_kill_goes_to_the_last_hero_who_hit_within_the_window() {
         let mut book = ScoreBook::default();
-        book.hero_hit(9, 1);
+        book.hero_hit(9, 1, 10.0);
         book.tick(3.0);
-        book.hero_hit(9, 2);
+        book.hero_hit(9, 2, 20.0);
         assert_eq!(book.hero_died(9, None).killer, Some(2));
         assert_eq!(book.get(2).kills, 1);
         assert_eq!(book.get(1).assists, 1);
@@ -175,21 +184,33 @@ mod tests {
     #[test]
     fn old_hits_earn_nothing_and_a_lonely_death_gives_no_kill() {
         let mut book = ScoreBook::default();
-        book.hero_hit(9, 1);
+        book.hero_hit(9, 1, 10.0);
         book.tick(ASSIST_WINDOW + 0.1);
         assert_eq!(book.hero_died(9, None).killer, None);
         assert!(!book.hero_died(9, None).first_blood);
-        assert_eq!(book.get(1), HeroScore::default());
+        let score = book.get(1);
+        assert_eq!(
+            (
+                score.kills,
+                score.deaths,
+                score.assists,
+                score.cs,
+                score.streak
+            ),
+            (0, 0, 0, 0, 0)
+        );
+        // The hit still did its damage, even though it earned no credit.
+        assert_eq!(score.damage, 10);
         assert_eq!(book.get(9).deaths, 2);
     }
 
     #[test]
     fn the_slate_is_wiped_on_death() {
         let mut book = ScoreBook::default();
-        book.hero_hit(9, 1);
+        book.hero_hit(9, 1, 10.0);
         book.hero_died(9, Some(1));
         // Next life: hero 1's old hit doesn't assist a later kill.
-        book.hero_hit(9, 2);
+        book.hero_hit(9, 2, 20.0);
         book.hero_died(9, Some(2));
         assert_eq!(book.get(1).assists, 0);
         assert_eq!(book.get(1).kills, 1);

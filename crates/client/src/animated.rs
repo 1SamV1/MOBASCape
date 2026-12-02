@@ -5476,7 +5476,7 @@ impl AnimatedScene {
                 && self.units[a].kind.is_champion()
                 && self.units[a].team != self.units[index].team
         }) {
-            self.score.hero_hit(index, attacker);
+            self.score.hero_hit(index, attacker, amount);
         }
         let hero_aggressor = match aggressor {
             Some(aggressor) => self.units[aggressor].kind == UnitKind::Player,

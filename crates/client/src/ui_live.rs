@@ -75,6 +75,59 @@ pub fn scoreboard(
     }
 }
 
+/// The end-of-match panel: the scoreboard rows plus the verdict and MVP.
+/// The player's team decides Victory or Defeat; the MVP is the best line on
+/// either side by a blend of kills, assists, hero damage, farm and gold.
+pub fn result(
+    animated: &AnimatedScene,
+    shop: Option<&ItemShop>,
+    match_time: f32,
+) -> rift_ui::hud::state::MatchResultState {
+    let board = scoreboard(animated, shop, match_time);
+    let player_team = animated
+        .units
+        .get(animated.player_index)
+        .map_or(0, |unit| unit.team);
+    let won = animated.match_over == Some(player_team);
+    let mvp = mvp_of(&board.blue, &board.red);
+    rift_ui::hud::state::MatchResultState {
+        won,
+        clock: board.clock,
+        blue: board.blue,
+        red: board.red,
+        mvp,
+    }
+}
+
+/// The best line on either team: kills and assists first, then hero damage,
+/// farm and net worth. Ties keep the first blue row.
+fn mvp_of(
+    blue: &[rift_ui::hud::state::ScoreRow],
+    red: &[rift_ui::hud::state::ScoreRow],
+) -> Option<(bool, usize)> {
+    let value = |row: &rift_ui::hud::state::ScoreRow| {
+        row.kills as u64 * 300
+            + row.assists as u64 * 150
+            + row.damage as u64
+            + row.creep_score as u64 * 5
+            + row.gold as u64 / 10
+    };
+    let best = |team: &[rift_ui::hud::state::ScoreRow]| {
+        team.iter()
+            .enumerate()
+            .max_by_key(|(_, row)| value(row))
+            .map(|(index, _)| index)
+    };
+    let blue_best = best(blue).map(|index| (true, index, value(&blue[index])));
+    let red_best = best(red).map(|index| (false, index, value(&red[index])));
+    match (blue_best, red_best) {
+        (Some(a), Some(b)) if b.2 > a.2 => Some((b.0, b.1)),
+        (Some(a), _) => Some((a.0, a.1)),
+        (None, Some(b)) => Some((b.0, b.1)),
+        (None, None) => None,
+    }
+}
+
 /// One scoreboard line. Net worth is the gold in hand plus what the items
 /// cost; the item icons are the shop's `icon.item.<id>` roles.
 pub fn score_row(
@@ -94,6 +147,7 @@ pub fn score_row(
         assists: score.assists,
         creep_score: score.cs,
         gold: gold + items.iter().map(|item| item.cost).sum::<u32>(),
+        damage: score.damage,
         bounty: if score.streak >= 3 {
             crate::animated::shutdown_gold(score.streak)
         } else {
@@ -1283,6 +1337,7 @@ mod tests {
             assists: 3,
             cs: 40,
             streak: 2,
+            damage: 1234,
         };
         let row = score_row(
             "Cerberus".to_string(),
@@ -1294,6 +1349,7 @@ mod tests {
             false,
         );
         assert_eq!(row.gold, 1950);
+        assert_eq!(row.damage, 1234);
         assert_eq!(row.bounty, 0);
         // Only items with a cache model have an icon to draw.
         assert_eq!(row.items, vec!["icon.item.sword".to_string()]);

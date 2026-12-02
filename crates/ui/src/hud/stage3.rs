@@ -6,7 +6,7 @@ use crate::draw::DrawList;
 use crate::hud::layout::{Layout, Piece};
 use crate::hud::{
     ability_bar, ability_tooltip, announcements, chat, death, hitmarks, inventory, kill_feed,
-    minimap, objectives, overhead, score_strip, scoreboard, shop, sketch, state::HudState,
+    minimap, objectives, overhead, result, score_strip, scoreboard, shop, sketch, state::HudState,
     target_panel, team_frames, tooltip, unit_plates,
 };
 use crate::theme::Theme;
@@ -78,6 +78,10 @@ pub fn build(theme: &Theme, layout: &Layout, state: &HudState) -> DrawList {
     // Tab works while dead too: the board draws over the death panel.
     if let Some(board) = state.scoreboard.as_ref() {
         scoreboard::draw(theme, &mut list, board);
+    }
+    // The match's final screen covers the HUD, board and overlays.
+    if let Some(result) = state.result.as_ref() {
+        result::draw(theme, &mut list, result);
     }
     list
 }
