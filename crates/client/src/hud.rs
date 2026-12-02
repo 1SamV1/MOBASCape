@@ -227,6 +227,8 @@ pub struct PlayerHud {
     pub shield_timer: f32,
     pub buff: Option<(f32, f32, [u8; 3])>,
     pub buff_label: Option<&'static str>,
+    /// Seconds of Aegis second life left, when the player holds it.
+    pub aegis: Option<f32>,
     pub level: u32,
     pub gold: u32,
     pub shop_open: bool,
@@ -2030,6 +2032,36 @@ impl Hud {
         }
 
         if !hide_player_hud {
+            // The Aegis sits above the team buff: a gold shield, a bar and
+            // the seconds left. It is a personal objective, not a camp buff.
+            if let Some(seconds) = player.aegis {
+                let fill = (seconds / 240.0).clamp(0.0, 1.0);
+                let bx = width * 0.5 - 130.0;
+                let by = height - 186.0;
+                self.panel(width, height, bx, by, 260.0, 10.0, fill, [255, 205, 70]);
+                if let Some(uv) = self.atlas.item_uv("elysian_spirit_shield") {
+                    self.sprite(
+                        width,
+                        height,
+                        bx + 2.0,
+                        by - 1.0,
+                        12.0,
+                        12.0,
+                        uv,
+                        [255, 240, 180],
+                        1.0,
+                    );
+                }
+                self.text(
+                    width,
+                    height,
+                    bx + 18.0,
+                    by + 1.0,
+                    0.8,
+                    &format!("AEGIS {seconds:.0}S"),
+                    [255, 240, 190],
+                );
+            }
             // Buff indicator sits just above the bottom health bars; the
             // reference client keeps the top-left corner clear for the scoreboard.
             if let Some((remaining, duration, color)) = player.buff {

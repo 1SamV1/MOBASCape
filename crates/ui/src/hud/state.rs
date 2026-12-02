@@ -529,6 +529,8 @@ pub struct AbilityState {
     pub talent_pick: Option<(u32, [String; 2])>,
     /// A held charge ability: its slot and how full the charge is (0..1).
     pub charge: Option<(usize, f32)>,
+    /// Seconds of Aegis second life left, when the player holds it.
+    pub aegis: Option<f32>,
 }
 
 /// The ability tooltip shown over a hovered Q, W, E or R slot:

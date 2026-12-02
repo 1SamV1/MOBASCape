@@ -123,6 +123,7 @@ fn base() -> HudState {
             scroll: Default::default(),
             talent_pick: None,
             charge: None,
+            aegis: None,
         },
         minimap: MinimapState {
             lanes: vec![

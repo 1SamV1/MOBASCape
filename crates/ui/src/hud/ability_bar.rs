@@ -320,6 +320,31 @@ pub fn draw(theme: &Theme, list: &mut DrawList, area: Rect, state: &AbilityState
 
     list.pop_clip();
 
+    // The Aegis is a personal objective: a gold chip above the portrait with
+    // the cache shield and the seconds left.
+    if let Some(seconds) = state.aegis {
+        let chip = Rect::new(area.x + 9 * s, area.y - 20 * s, 92 * s, 16 * s);
+        list.rect(chip, [0.12, 0.09, 0.03, 0.96]);
+        list.outline(chip, s.max(1), [1.0, 0.82, 0.30, 0.95]);
+        let mut text_x = chip.x + 4 * s;
+        if theme.has_sprite("icon.item.elysian_spirit_shield") {
+            list.sprite_fit(
+                theme.sprite("icon.item.elysian_spirit_shield"),
+                Rect::new(chip.x + 2 * s, chip.y + 2 * s, 12 * s, 12 * s),
+            );
+            text_x = chip.x + 17 * s;
+        }
+        if let Some(font) = small {
+            list.text(
+                font,
+                &format!("AEGIS {seconds:.0}S"),
+                text_x,
+                chip.y + chip.h / 2 + font.ascent * s / 2,
+                [1.0, 0.88, 0.45, 1.0],
+            );
+        }
+    }
+
     // The skill-point "+" buttons float above the bar, outside its clip.
     for n in (0..4).filter(|&n| state.upgradable[n]) {
         let pulse = 0.5 + 0.5 * (state.time * 5.0 + n as f32 * 0.7).sin();

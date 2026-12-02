@@ -1836,6 +1836,17 @@ impl App {
             }
         };
         self.audio.update_music(&self.cache, mood, dt);
+        // A second cache track answers enemy pressure: quiet when the lanes
+        // are calm, present in a fight, silent on every non-match screen.
+        let combat = if self.menu.open || self.hero_select.open {
+            0.0
+        } else {
+            self.animated
+                .as_ref()
+                .filter(|animated| animated.match_over.is_none())
+                .map_or(0.0, combat_intensity)
+        };
+        self.audio.update_combat(&self.cache, combat, dt);
         let profiling = self.benchmark_remaining.is_some() && self.app_time > 1.0;
         if profiling && !self.benchmark_profiling {
             self.benchmark_profiling = true;
@@ -3301,6 +3312,9 @@ impl App {
                 shield_timer: stats.shield_timer,
                 buff,
                 buff_label,
+                aegis: animated.aegis.and_then(|(holder, seconds)| {
+                    (holder == animated.player_index).then_some(seconds)
+                }),
                 level: stats.level,
                 gold: stats.gold,
                 shop_open: self.shop.open,
@@ -3932,6 +3946,7 @@ impl App {
         Self::give_player_spells(&mut animated, &champion.class, &picks, lane);
 
         self.audio.preload(&self.cache, animated.sound_ids());
+        self.audio.preload_combat(&self.cache);
         self.animated = Some(animated);
         self.hero_select.open = false;
         self.hero_select.hover = None;
@@ -5208,6 +5223,42 @@ fn print_camera(renderer: &Renderer) {
         renderer.camera.pitch,
         renderer.camera.distance
     );
+}
+
+/// How much a fight owns the music, 0..1: a visible enemy champion close to
+/// the player raises it, and low health keeps it high while an enemy is
+/// still near. Calm lanes return to 0 so the match bed comes back.
+fn combat_intensity(animated: &AnimatedScene) -> f32 {
+    let Some(player) = animated.units.get(animated.player_index) else {
+        return 0.0;
+    };
+    if player.health <= 0.0 || player.team > 1 {
+        return 0.0;
+    }
+    let mut intensity = 0.0f32;
+    for unit in &animated.units {
+        if !unit.is_champion
+            || unit.team >= 2
+            || unit.team == player.team
+            || unit.health <= 0.0
+            || !unit.visible
+        {
+            continue;
+        }
+        let dx = unit.pos.x - player.pos.x;
+        let dz = unit.pos.z - player.pos.z;
+        let distance = (dx * dx + dz * dz).sqrt();
+        if distance < 900.0 {
+            intensity = 1.0;
+        } else if distance < 1_500.0 {
+            intensity = intensity.max(0.5);
+        }
+    }
+    let missing = 1.0 - player.health / player.max_health.max(1.0);
+    if intensity > 0.0 && missing > 0.55 {
+        intensity = intensity.max(0.8);
+    }
+    intensity
 }
 
 /// The draft as bots: blue's picks after the player's own, then red's.

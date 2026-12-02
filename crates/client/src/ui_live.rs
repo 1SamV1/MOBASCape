@@ -1067,6 +1067,7 @@ pub fn ability(player: &PlayerHud) -> AbilityState {
     state.icons = std::array::from_fn(|n| Some(ability_icon_role(&player.champion_name, n)));
     state.spells = std::array::from_fn(|n| spell_slot(&player.spells[n]));
     state.scroll = spell_slot(&player.scroll);
+    state.aegis = player.aegis;
     state
 }
 
@@ -1127,6 +1128,7 @@ pub fn ability_from(
         scroll: Default::default(),
         talent_pick: None,
         charge: None,
+        aegis: None,
     }
 }
 
