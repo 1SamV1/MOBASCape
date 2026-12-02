@@ -35,5 +35,11 @@
     "mole_slippers", "warrior_ring", "rune_platebody", "moleskin_cloak",
     "dragon_platelegs", "dragon_warhammer", "guardian_boots", "bandos_chestplate",
     "ring_of_stone", "amulet_of_torture", "elysian_spirit_shield", "infernal_cape"
+  ],
+  "AHRIM": [
+    "staff_of_air", "leather_boots", "mystic_boots", "mystic_robe_top",
+    "tome_of_fire", "seers_ring", "infinity_boots", "ancient_staff",
+    "occult_necklace", "ahrims_robetop", "trident_of_the_seas", "holy_wrench",
+    "eternal_boots", "ancestral_robe_top", "tumekens_shadow"
   ]
 }

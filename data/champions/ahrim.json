@@ -1,0 +1,477 @@
+{
+  "name": "Ahrim the Blighted",
+  "role": "BLIGHT MAGE",
+  "class": "MAGIC",
+  "tagline": "His rot eats through healing, armour and hope.",
+  "model": 6668,
+  "idle": 813,
+  "walk": 1205,
+  "attack_anim": 1162,
+  "attack_hit": 0.5,
+  "scale": 1.5,
+  "health": 500,
+  "mana": 320,
+  "damage": 9,
+  "armor": 18.0,
+  "attack_range": 620,
+  "attack_interval": 1.15,
+  "speed": 420,
+  "ranged_auto": true,
+  "projectile": "acid",
+  "weight": 45,
+  "abilities": [
+    {
+      "key": "Q",
+      "name": "ROT BOLT",
+      "description": "Hurls a bolt of blight that halves healing and poisons the first enemy hit. At max rank it pierces every enemy in its path.",
+      "ranks": [
+        {
+          "damage": 75,
+          "range": 900,
+          "cooldown": 8
+        },
+        {
+          "damage": 105,
+          "range": 950,
+          "cooldown": 7.5
+        },
+        {
+          "damage": 140,
+          "range": 1000,
+          "cooldown": 7
+        },
+        {
+          "damage": 195,
+          "range": 1050,
+          "cooldown": 6.5
+        }
+      ]
+    },
+    {
+      "key": "W",
+      "name": "BLIGHTED GROUND",
+      "description": "Lays a patch of rot that poisons and slows enemies standing in it. At max rank it spreads wider and lingers longer.",
+      "ranks": [
+        {
+          "damage": 30,
+          "range": 850,
+          "cooldown": 14
+        },
+        {
+          "damage": 40,
+          "range": 850,
+          "cooldown": 13
+        },
+        {
+          "damage": 50,
+          "range": 900,
+          "cooldown": 12
+        },
+        {
+          "damage": 60,
+          "range": 950,
+          "cooldown": 11
+        }
+      ],
+      "damage_note": "Damage each second; the patch lasts 4 s (6 s at max rank)"
+    },
+    {
+      "key": "E",
+      "name": "SOUL LEECH",
+      "description": "Drains an enemy, healing himself and leaving their healing cut. At max rank the drain also shields him.",
+      "damage_label": "Damage",
+      "ranks": [
+        {
+          "damage": 75,
+          "range": 600,
+          "cooldown": 12
+        },
+        {
+          "damage": 105,
+          "range": 650,
+          "cooldown": 11
+        },
+        {
+          "damage": 140,
+          "range": 700,
+          "cooldown": 10
+        },
+        {
+          "damage": 195,
+          "range": 750,
+          "cooldown": 9
+        }
+      ]
+    },
+    {
+      "key": "R",
+      "name": "BLIGHTSTORM",
+      "description": "Calls down a storm of blight that pulses over a wide area, cutting healing and poisoning everything caught in it. At max rank it leaves a lingering rot.",
+      "ranks": [
+        {
+          "damage": 140,
+          "range": 900,
+          "cooldown": 80
+        },
+        {
+          "damage": 180,
+          "range": 950,
+          "cooldown": 70
+        },
+        {
+          "damage": 230,
+          "range": 1000,
+          "cooldown": 60
+        }
+      ],
+      "damage_note": "Damage per pulse; three pulses (five at max rank)"
+    }
+  ],
+  "ability_icons": [
+    364,
+    578,
+    586,
+    298
+  ],
+  "kit": {
+    "passive_name": "Blighted touch",
+    "passive": {
+      "type": "on_hit",
+      "statuses": [
+        {
+          "type": "heal_cut",
+          "duration": 2
+        },
+        {
+          "type": "venom",
+          "damage": 5,
+          "duration": 4
+        }
+      ]
+    },
+    "abilities": [
+      {
+        "cost": 35,
+        "cooldown": 8,
+        "color": [
+          140,
+          220,
+          90
+        ],
+        "actions": [
+          {
+            "type": "projectile",
+            "visual": "acid",
+            "speed": 1250,
+            "range": 900,
+            "damage": 75,
+            "width": 95,
+            "on_hit": [
+              {
+                "type": "heal_cut",
+                "duration": 2.5
+              },
+              {
+                "type": "venom",
+                "damage": 5,
+                "duration": 4
+              }
+            ],
+            "gfx": {
+              "sounds": {
+                "cast": {
+                  "id": 6963,
+                  "volume": 0.55,
+                  "speed": 0.85
+                }
+              }
+            }
+          }
+        ],
+        "mastery": [
+          {
+            "type": "projectile",
+            "visual": "acid",
+            "speed": 1250,
+            "range": 900,
+            "damage": 75,
+            "width": 110,
+            "pierce": true,
+            "on_hit": [
+              {
+                "type": "heal_cut",
+                "duration": 2.5
+              },
+              {
+                "type": "venom",
+                "damage": 5,
+                "duration": 4
+              }
+            ],
+            "gfx": {
+              "sounds": {
+                "cast": {
+                  "id": 6963,
+                  "volume": 0.55,
+                  "speed": 0.85
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "cost": 55,
+        "cooldown": 14,
+        "duration_growth": 0.15,
+        "color": [
+          100,
+          190,
+          60
+        ],
+        "actions": [
+          {
+            "type": "zone",
+            "at": "point",
+            "radius": 280,
+            "duration": 4,
+            "tick": 1,
+            "damage": 30,
+            "range": 850,
+            "on_tick": [
+              {
+                "type": "slow",
+                "pct": 0.15,
+                "duration": 1
+              },
+              {
+                "type": "heal_cut",
+                "duration": 1.5
+              }
+            ]
+          }
+        ],
+        "mastery": [
+          {
+            "type": "zone",
+            "at": "point",
+            "radius": 340,
+            "duration": 4,
+            "tick": 1,
+            "damage": 30,
+            "range": 850,
+            "on_tick": [
+              {
+                "type": "slow",
+                "pct": 0.2,
+                "duration": 1
+              },
+              {
+                "type": "heal_cut",
+                "duration": 2
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "cost": 50,
+        "cooldown": 12,
+        "target": "unit",
+        "cast_range": 600,
+        "color": [
+          160,
+          230,
+          100
+        ],
+        "actions": [
+          {
+            "type": "strike",
+            "damage": 75,
+            "heal_pct": 0.4,
+            "on_hit": [
+              {
+                "type": "heal_cut",
+                "duration": 3
+              },
+              {
+                "type": "venom",
+                "damage": 6,
+                "duration": 4
+              }
+            ],
+            "gfx": {
+              "sounds": {
+                "hit": {
+                  "id": 6963,
+                  "volume": 0.5,
+                  "speed": 0.8
+                }
+              }
+            }
+          }
+        ],
+        "mastery": [
+          {
+            "type": "strike",
+            "damage": 75,
+            "heal_pct": 0.6,
+            "on_hit": [
+              {
+                "type": "heal_cut",
+                "duration": 4
+              },
+              {
+                "type": "venom",
+                "damage": 6,
+                "duration": 4
+              }
+            ]
+          },
+          {
+            "type": "buff",
+            "shield": 80,
+            "duration": 3
+          }
+        ]
+      },
+      {
+        "cost": 100,
+        "cooldown": 80,
+        "color": [
+          120,
+          200,
+          70
+        ],
+        "actions": [
+          {
+            "type": "area",
+            "at": "point",
+            "radius": 420,
+            "damage": 140,
+            "delay": 0.35,
+            "range": 900,
+            "repeat": 3,
+            "interval": 1,
+            "on_hit": [
+              {
+                "type": "heal_cut",
+                "duration": 3
+              },
+              {
+                "type": "venom",
+                "damage": 8,
+                "duration": 5
+              }
+            ],
+            "gfx": {
+              "land": 1463
+            }
+          }
+        ],
+        "mastery": [
+          {
+            "type": "area",
+            "at": "point",
+            "radius": 480,
+            "damage": 140,
+            "delay": 0.35,
+            "range": 1000,
+            "repeat": 5,
+            "interval": 1,
+            "on_hit": [
+              {
+                "type": "heal_cut",
+                "duration": 4
+              },
+              {
+                "type": "venom",
+                "damage": 8,
+                "duration": 6
+              }
+            ],
+            "gfx": {
+              "land": 1463
+            }
+          },
+          {
+            "type": "zone",
+            "at": "point",
+            "radius": 420,
+            "duration": 4,
+            "tick": 1,
+            "damage": 30,
+            "range": 1000,
+            "on_tick": [
+              {
+                "type": "heal_cut",
+                "duration": 2
+              },
+              {
+                "type": "venom",
+                "damage": 6,
+                "duration": 4
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "source_npc": 1672,
+  "talents": [
+    [
+      {
+        "name": "Blighted Studies",
+        "type": "ability_power",
+        "amount": 15
+      },
+      {
+        "name": "Creeping Rot",
+        "type": "move_speed",
+        "pct": 0.06
+      }
+    ],
+    [
+      {
+        "name": "Long Rot",
+        "type": "slot_range",
+        "slot": 0,
+        "pct": 0.2
+      },
+      {
+        "name": "Festering Ground",
+        "type": "slot_cooldown",
+        "slot": 1,
+        "pct": 0.15
+      }
+    ],
+    [
+      {
+        "name": "Deep Leech",
+        "type": "slot_damage",
+        "slot": 2,
+        "pct": 0.2
+      },
+      {
+        "name": "Blighted Vigour",
+        "type": "health",
+        "amount": 140
+      }
+    ],
+    [
+      {
+        "name": "Endless Blight",
+        "type": "slot_cooldown",
+        "slot": 3,
+        "pct": 0.25
+      },
+      {
+        "name": "Withering Storm",
+        "type": "slot_damage",
+        "slot": 3,
+        "pct": 0.3
+      }
+    ]
+  ]
+}
