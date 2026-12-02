@@ -766,6 +766,7 @@ fn main() -> Result<()> {
         debug_hud: cli.debug_hud,
         last_health: 0.0,
         damage_flash: 0.0,
+        heartbeat_timer: 0.0,
         spectator: initial_spectator,
         selected: None,
         demo_target,
@@ -953,6 +954,8 @@ struct App {
     last_health: f32,
     /// 0..1 red screen-edge flash after taking damage.
     damage_flash: f32,
+    /// Seconds until the low-health heartbeat thumps again.
+    heartbeat_timer: f32,
     /// When set, the camera follows this champion index instead of the player.
     spectator: Option<usize>,
     /// The unit whose details the live target panel is showing.
@@ -3374,6 +3377,24 @@ impl App {
                     .get(animated.player_index)
                     .is_some_and(|unit| unit.health <= 0.0);
             renderer.update_death_grade(player_dead, dt);
+            let (player_health, player_max_health) = animated
+                .units
+                .get(animated.player_index)
+                .map_or((0.0, 1.0), |unit| (unit.health, unit.max_health));
+            let health_fraction = (!player_dead && self.spectator.is_none())
+                .then(|| player_health / player_max_health.max(1.0));
+            renderer.update_danger(health_fraction, dt);
+            // A heartbeat under a quarter health, faster as the bar empties.
+            if let Some(fraction) = health_fraction.filter(|&f| f < 0.25) {
+                self.heartbeat_timer -= dt;
+                if self.heartbeat_timer <= 0.0 {
+                    let age = (fraction / 0.25).clamp(0.0, 1.0);
+                    self.heartbeat_timer = 0.55 + 0.4 * age;
+                    animated.play_sound("heartbeat", animated.player_pos());
+                }
+            } else {
+                self.heartbeat_timer = 0.0;
+            }
             if let Some(index) = self.spectator {
                 if let Some(unit) = animated.units.get(index) {
                     renderer.camera.target = unit.pos + Vec3::Y * 140.0;

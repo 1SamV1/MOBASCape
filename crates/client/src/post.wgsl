@@ -10,7 +10,8 @@ struct VsOut {
 @group(0) @binding(3) var ao_texture: texture_2d<f32>;
 
 struct PostParams {
-    // x: death grade 0..1 (renderer.rs `update_death_grade`); yzw unused.
+    // x: death grade 0..1 (renderer.rs `update_death_grade`); y: low-health
+    // danger 0..1, already pulsed (`update_danger`); zw unused.
     grade: vec4<f32>,
 };
 @group(0) @binding(4) var<uniform> post: PostParams;
@@ -152,6 +153,17 @@ fn grade(uv: vec2<f32>, base: vec3<f32>, dimensions: vec2<f32>) -> vec3<f32> {
         let dead = vec3<f32>(flat) * vec3<f32>(0.94, 0.98, 1.06);
         let edge = mix(0.62, 1.0, 1.0 - smoothstep(0.18, 0.95, length(centred * vec2<f32>(1.0, 1.22))));
         color = mix(color, dead * edge, death);
+    }
+
+    // ---- Low-health danger ------------------------------------------------
+    // Below a quarter health the screen edges pulse red, in time with the
+    // heartbeat. The centre stays clear so the fight is readable; the
+    // player and the UI (drawn after post) keep their colour.
+    let danger = post.grade.y;
+    if (danger > 0.0) {
+        let edge = smoothstep(0.22, 0.82, length(centred * vec2<f32>(1.0, 1.18)));
+        let red = vec3<f32>(0.62, 0.055, 0.045);
+        color = mix(color, red, danger * edge * 0.58);
     }
 
     let dither = fract(sin(dot(uv * dimensions, vec2<f32>(12.9898, 78.233))) * 43758.5453);

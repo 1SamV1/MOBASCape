@@ -23,7 +23,8 @@ use crate::ui_pass::UiPass;
 #[repr(C)]
 #[derive(Copy, Clone, Default, bytemuck::Pod, bytemuck::Zeroable)]
 struct PostUniform {
-    /// x: death grade 0..1 (grey, flat, darker edges); yzw unused.
+    /// x: death grade 0..1 (grey, flat, darker edges); y: low-health danger
+    /// 0..1, already pulsed; zw unused.
     grade: [f32; 4],
 }
 
@@ -31,6 +32,11 @@ struct PostUniform {
 /// come back on respawn (quicker, so the fight is readable at once).
 const DEATH_FADE_IN: f32 = 0.6;
 const DEATH_FADE_OUT: f32 = 0.25;
+/// Health fraction where the danger vignette starts, and how strongly it
+/// brightens as health falls to zero.
+const DANGER_AT: f32 = 0.25;
+const DANGER_PULSE: f32 = 6.5;
+const DANGER_FADE: f32 = 4.0;
 
 /// Step the death grade towards 1 while dead and 0 while alive.
 pub fn ease_death_grade(current: f32, dead: bool, dt: f32) -> f32 {
@@ -39,6 +45,18 @@ pub fn ease_death_grade(current: f32, dead: bool, dt: f32) -> f32 {
     } else {
         (current - dt / DEATH_FADE_OUT).max(0.0)
     }
+}
+
+/// Danger 0..1 from the player's health fraction: nothing above
+/// [`DANGER_AT`], rising to 1 at death's door.
+pub fn danger_from_health(health_fraction: f32) -> f32 {
+    ((DANGER_AT - health_fraction) / DANGER_AT).clamp(0.0, 1.0)
+}
+
+/// Ease the danger level towards `target` over roughly a quarter second, so
+/// a sudden low-health hit is felt without flickering on chip damage.
+pub fn ease_danger(current: f32, target: f32, dt: f32) -> f32 {
+    current + (target - current).clamp(-dt * DANGER_FADE, dt * DANGER_FADE)
 }
 
 /// Bright-pass target size; the mip chain (crate::bloom_chain) halves it
@@ -454,6 +472,10 @@ pub struct Renderer {
     post_uniform: wgpu::Buffer,
     /// How far the world is graded to grey for the dead player, 0..1.
     death_grade: f32,
+    /// Smoothed low-health danger, 0..1, before the heartbeat pulse.
+    danger: f32,
+    /// Seconds spent in danger, driving the heartbeat pulse.
+    danger_clock: f32,
     post_bind_group_layout: wgpu::BindGroupLayout,
     _post_sampler: wgpu::Sampler,
     ssao: crate::ssao::Ssao,
@@ -1546,6 +1568,8 @@ impl Renderer {
             post_bind_group,
             post_uniform,
             death_grade: 0.0,
+            danger: 0.0,
+            danger_clock: 0.0,
             post_bind_group_layout,
             _post_sampler: post_sampler,
             ssao,
@@ -1908,12 +1932,37 @@ impl Renderer {
         let next = ease_death_grade(self.death_grade, dead, dt);
         if next != self.death_grade {
             self.death_grade = next;
-            let uniform = PostUniform {
-                grade: [next, 0.0, 0.0, 0.0],
-            };
-            self.queue
-                .write_buffer(&self.post_uniform, 0, bytemuck::bytes_of(&uniform));
+            self.write_post_uniform();
         }
+    }
+
+    /// A pulsing red vignette while the player is below a quarter health
+    /// (roadmap next step 5). `health_fraction` is `None` while dead or
+    /// spectating; the danger eases out quickly on healing.
+    pub fn update_danger(&mut self, health_fraction: Option<f32>, dt: f32) {
+        let target = health_fraction.map_or(0.0, danger_from_health);
+        let next = ease_danger(self.danger, target, dt);
+        let clock = if next > 0.0 {
+            self.danger_clock + dt
+        } else {
+            0.0
+        };
+        if next != self.danger || clock != self.danger_clock {
+            self.danger = next;
+            self.danger_clock = clock;
+            self.write_post_uniform();
+        }
+    }
+
+    /// Upload both post grades together, so one does not overwrite the
+    /// other's channel.
+    fn write_post_uniform(&mut self) {
+        let pulse = 0.72 + 0.28 * (self.danger_clock * DANGER_PULSE).sin();
+        let uniform = PostUniform {
+            grade: [self.death_grade, self.danger * pulse, 0.0, 0.0],
+        };
+        self.queue
+            .write_buffer(&self.post_uniform, 0, bytemuck::bytes_of(&uniform));
     }
 
     pub fn set_lighting(&mut self, lighting: &crate::lighting::Lighting) {
@@ -3053,6 +3102,17 @@ mod tests {
         assert!((14..=16).contains(&frames_out), "{frames_out}");
         assert_eq!(ease_death_grade(1.0, true, 5.0), 1.0);
         assert_eq!(ease_death_grade(0.0, false, 5.0), 0.0);
+    }
+
+    #[test]
+    fn the_danger_vignette_waits_for_a_quarter_health_and_then_pulses() {
+        assert_eq!(danger_from_health(1.0), 0.0);
+        assert_eq!(danger_from_health(0.25), 0.0);
+        assert!((danger_from_health(0.0) - 1.0).abs() < 1e-6);
+        assert!(danger_from_health(0.125) >= 0.5);
+        // Easing is bounded by the fade rate; it cannot jump.
+        assert!((ease_danger(0.0, 1.0, 0.1) - 0.4).abs() < 1e-6);
+        assert!((ease_danger(1.0, 0.0, 0.1) - 0.6).abs() < 1e-6);
     }
 
     #[test]

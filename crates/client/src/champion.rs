@@ -337,6 +337,7 @@ mod tests {
             "ranged_hit",
             "blocked_hit",
             "player_hurt",
+            "heartbeat",
             "ranged_release",
             "magic_release",
             "cast",

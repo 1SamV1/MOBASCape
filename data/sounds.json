@@ -3,6 +3,7 @@
   "ranged_hit": { "id": 2498, "volume": 0.4, "speed": 1.15 },
   "blocked_hit": { "id": 511, "volume": 0.5 },
   "player_hurt": { "id": 510, "volume": 0.5 },
+  "heartbeat": { "id": 2498, "volume": 0.28, "speed": 0.55 },
   "ranged_release": { "id": 1930, "volume": 0.3, "speed": 1.8 },
   "magic_release": { "id": 1930, "volume": 0.3, "speed": 1.1 },
   "cast": { "id": 1930, "volume": 0.45, "speed": 1.3 },
