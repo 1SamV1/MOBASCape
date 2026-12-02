@@ -291,6 +291,13 @@ pub fn minimap(
         (b.y - a.y).abs().max(1),
     );
 
+    // The unclaimed Aegis is an objective for both teams: keep it on the
+    // minimap even when the camera is elsewhere. Camps are the neutral
+    // markers already drawn by the map widget.
+    if let Some((at, _)) = animated.aegis_drop {
+        camps.push(point(at));
+    }
+
     MinimapState {
         lanes,
         river,
