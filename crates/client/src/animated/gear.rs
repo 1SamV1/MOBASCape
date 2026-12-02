@@ -948,6 +948,31 @@ impl AnimatedScene {
                 }
                 self.emit_burst(pos + Vec3::Y * 80.0, [190, 230, 255], 26, 240.0, 14.0, 0.7);
             }
+            ActiveEffect::Blink { distance } => {
+                if self.units[unit].cc.no_mobility_timer > 0.0 {
+                    return Err("tele blocked");
+                }
+                let aim = if unit == self.player_index {
+                    self.kit_aim
+                } else {
+                    let me = &self.units[unit];
+                    if me.health < me.max_health * 0.4 {
+                        me.home
+                    } else if let Some(target) = me.attack_target {
+                        self.units.get(target).map_or(me.home, |other| other.pos)
+                    } else {
+                        me.home
+                    }
+                };
+                let flat = Vec3::new(aim.x - pos.x, 0.0, aim.z - pos.z);
+                let travel = flat.length().min(*distance);
+                if travel < 16.0 {
+                    return Err("no destination");
+                }
+                let target = pos + flat.normalize_or_zero() * travel;
+                self.pending_blinks.push((unit, target));
+                self.emit_burst(pos + Vec3::Y * 50.0, [190, 160, 255], 22, 220.0, 12.0, 0.45);
+            }
         }
         Ok(())
     }

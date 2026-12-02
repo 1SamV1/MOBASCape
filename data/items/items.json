@@ -1761,5 +1761,22 @@
       "type": "cleanse",
       "shield": 120
     }
+  },
+  {
+    "id": "ring_of_dueling",
+    "name": "Ring of dueling",
+    "obj": 2552,
+    "category": "jewellery",
+    "color": [200, 180, 120],
+    "cost": 3200,
+    "health": 140,
+    "mana": 50,
+    "passives": [{"name": "Duelist's focus", "type": "regen", "mana": 4}],
+    "active": {
+      "name": "Blink",
+      "cooldown": 30,
+      "type": "blink",
+      "distance": 700
+    }
   }
 ]

@@ -1118,6 +1118,8 @@ pub struct AnimatedScene {
     pub hud_time: f32,
     /// Cursor ground point for kit abilities whose entry point takes none.
     pub kit_aim: Vec3,
+    /// Blinks waiting for the next tick, where the terrain grid is available.
+    pending_blinks: Vec<(usize, Vec3)>,
     /// Direction requested by hold-to-steer this frame. Consumed by
     /// `update_player` so both movement modes share the same weighted model.
     steer_wish: Option<Vec3>,
@@ -1687,6 +1689,7 @@ impl AnimatedScene {
             unit_talents: HashMap::from([(player_index, champion.talents.clone())]),
             hud_time: 0.0,
             kit_aim: Vec3::ZERO,
+            pending_blinks: Vec::new(),
             steer_wish: None,
             melee_template,
             ranged_template,
@@ -3765,6 +3768,59 @@ impl AnimatedScene {
         }
     }
 
+    /// Land a queued item blink. The destination is walked back along the
+    /// line until the collision grid accepts it, so a blink into a wall stops
+    /// at the wall instead of putting the hero inside it.
+    fn apply_blink(
+        &mut self,
+        unit: usize,
+        target: Vec3,
+        height: &HeightGrid,
+        collision: &WorldCollision,
+    ) {
+        let Some(origin) = self.units.get(unit).map(|unit| unit.pos) else {
+            return;
+        };
+        if self.units[unit].health <= 0.0 {
+            return;
+        }
+        let Some(landing) =
+            blink_landing(origin, target, &|x, z| collision.is_walkable_world(x, z))
+        else {
+            return;
+        };
+        let floor = height.height_at(landing.x, landing.z);
+        let landing = Vec3::new(landing.x, floor, landing.z);
+        let me = &mut self.units[unit];
+        me.pos = landing;
+        me.path.clear();
+        me.path_index = 0;
+        me.moving = false;
+        me.attack_target = None;
+        me.attack_pending = false;
+        me.attack_windup_timer = 0.0;
+        if let Some(motion) = me.motion.as_mut() {
+            motion.reset();
+        }
+        self.emit_burst(
+            origin + Vec3::Y * 50.0,
+            [190, 160, 255],
+            22,
+            230.0,
+            12.0,
+            0.45,
+        );
+        self.emit_burst(
+            landing + Vec3::Y * 50.0,
+            [190, 160, 255],
+            28,
+            250.0,
+            14.0,
+            0.6,
+        );
+        tracing::info!("blink: unit {unit} moved to {:?}", landing);
+    }
+
     /// Name of the biome pocket the hero is standing in.
     pub fn current_biome(&self) -> Option<String> {
         let pos = self.player_pos();
@@ -3998,6 +4054,10 @@ impl AnimatedScene {
             }
         }
         self.gear_tick(dt);
+        let blinks = std::mem::take(&mut self.pending_blinks);
+        for (unit, target) in blinks {
+            self.apply_blink(unit, target, height, collision);
+        }
         let pi = self.player_index;
         let player_spawn = self.player_spawn;
         let cooldown_rate = self.team_cooldown_rate(self.units[pi].team);
@@ -8382,6 +8442,24 @@ fn planar_delta(from: Vec3, to: Vec3) -> Vec3 {
     Vec3::new(to.x - from.x, 0.0, to.z - from.z)
 }
 
+/// The farthest walkable point along `from` -> `target`, searched in 24
+/// steps from the far end back. `None` when even the first step is blocked.
+fn blink_landing(from: Vec3, target: Vec3, walkable: &impl Fn(f32, f32) -> bool) -> Option<Vec3> {
+    let flat = planar_delta(from, target);
+    let distance = flat.length();
+    if distance < 16.0 {
+        return None;
+    }
+    let dir = flat.normalize_or_zero();
+    for step in (1..=24).rev() {
+        let point = from + dir * (distance * step as f32 / 24.0);
+        if walkable(point.x, point.z) {
+            return Some(point);
+        }
+    }
+    None
+}
+
 /// Shortest horizontal distance from a point to a line segment. Used by fast
 /// skillshots so a low frame rate or a high timescale cannot tunnel through a
 /// target between two sampled positions.
@@ -9011,6 +9089,20 @@ mod tests {
         let delta = planar_delta(from, to);
         assert_eq!(delta.y, 0.0);
         assert!((delta.length() - 60.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_blink_stops_at_the_last_walkable_step() {
+        // Everything past x=300 is a wall; the blink keeps its range up to
+        // the wall instead of landing inside it.
+        let landing = blink_landing(Vec3::ZERO, Vec3::new(700.0, 0.0, 0.0), &|x, _z| x <= 300.0)
+            .expect("a walkable landing");
+        assert!(landing.x <= 300.0 && landing.x > 270.0, "{landing:?}");
+        assert_eq!(landing.z, 0.0);
+        // A fully blocked line finds no landing.
+        assert!(blink_landing(Vec3::ZERO, Vec3::new(700.0, 0.0, 0.0), &|_, _| false).is_none());
+        // A blink shorter than one tile is ignored.
+        assert!(blink_landing(Vec3::ZERO, Vec3::new(8.0, 0.0, 0.0), &|_, _| true).is_none());
     }
 
     #[test]

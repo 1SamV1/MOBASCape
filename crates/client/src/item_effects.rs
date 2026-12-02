@@ -209,6 +209,9 @@ pub enum ActiveEffect {
         #[serde(default)]
         shield: f32,
     },
+    /// Blink up to `distance` toward the cursor (or away from a fight for a
+    /// bot using it defensively).
+    Blink { distance: f32 },
 }
 
 fn pct(share: f32) -> String {
@@ -510,6 +513,9 @@ impl ActiveEffect {
                 };
                 format!("Remove slows, roots, stuns, silences and damage over time{extra}.")
             }
+            ActiveEffect::Blink { distance } => {
+                format!("Blink up to {distance:.0} units toward the cursor.")
+            }
         }
     }
 
@@ -522,6 +528,7 @@ impl ActiveEffect {
                 | ActiveEffect::Haste { .. }
                 | ActiveEffect::Stasis { .. }
                 | ActiveEffect::Cleanse { .. }
+                | ActiveEffect::Blink { .. }
         )
     }
 }
@@ -572,5 +579,9 @@ mod tests {
             "Remove slows, roots, stuns, silences and damage over time and shield yourself for 120."
         );
         assert!(book.defensive());
+        let ring: ActiveEffect =
+            serde_json::from_str(r#"{"type": "blink", "distance": 700}"#).unwrap();
+        assert_eq!(ring.describe(), "Blink up to 700 units toward the cursor.");
+        assert!(ring.defensive());
     }
 }
