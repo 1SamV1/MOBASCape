@@ -297,6 +297,9 @@ pub fn minimap(
     if let Some((at, _)) = animated.aegis_drop {
         camps.push(point(at));
     }
+    if let Some(rune) = animated.rune {
+        camps.push(point(rune.pos));
+    }
 
     MinimapState {
         lanes,
@@ -458,7 +461,38 @@ pub fn objectives(scene: &SceneData, animated: &AnimatedScene) -> ObjectivesStat
                 .map(move |(remaining, kind)| (team, kind, remaining))
         })
         .collect();
-    let camps = camp_lines(&snapshots, &held);
+    let mut camps = camp_lines(&snapshots, &held);
+    // The central objective is a phase fight, not a camp timer: show which
+    // phase it is in and how much health is left while it lives.
+    if let Some(rosh) = animated.rosh.as_ref()
+        && let Some(unit) = animated.units.get(rosh.unit)
+        && unit.health > 0.0
+    {
+        let name = unit
+            .camp_name
+            .clone()
+            .unwrap_or_else(|| "Riftfire boss".to_string());
+        if let Some(line) = camps.iter_mut().find(|line| line.name == name) {
+            line.state = rosh_state(rosh.phase, unit.health, unit.max_health);
+        }
+    }
+    // The unclaimed Aegis is a timed objective in its own right.
+    if let Some((_, seconds)) = animated.aegis_drop {
+        camps.push(CampState {
+            name: "Aegis of the Rift".to_string(),
+            grant: "Objective".to_string(),
+            state: format!("{:.0}s", seconds.ceil()),
+            detail: Some("Claim or deny it on the floor".to_string()),
+        });
+    }
+    if let Some(rune) = animated.rune {
+        camps.push(CampState {
+            name: "River rune".to_string(),
+            grant: rune.kind.label().to_string(),
+            state: format!("{:.0}s", rune.remaining.ceil()),
+            detail: None,
+        });
+    }
     let second_lines = camps.iter().filter(|c| c.detail.is_some()).count();
 
     ObjectivesState {
@@ -482,6 +516,16 @@ struct CampSnapshot {
 
 fn grant_name(buff: CampBuff) -> &'static str {
     buff.name()
+}
+
+/// The Rift Colossus's objectives line while it lives: phase and health
+/// share, e.g. "P2 48%".
+fn rosh_state(phase: u8, health: f32, max_health: f32) -> String {
+    format!(
+        "P{} {:.0}%",
+        phase,
+        (health / max_health.max(1.0) * 100.0).clamp(0.0, 100.0)
+    )
 }
 
 /// The objective lines below the nexuses (roadmap 6.3): every region boss on
@@ -1506,6 +1550,14 @@ mod tests {
             skill_point_hint(3, 1, 1),
             "Click + or Ctrl+R to rank up (1 left)"
         );
+    }
+
+    #[test]
+    fn the_rosh_line_reads_phase_and_health_share() {
+        assert_eq!(rosh_state(1, 3600.0, 3600.0), "P1 100%");
+        assert_eq!(rosh_state(2, 1800.0, 3600.0), "P2 50%");
+        // A zero max cannot divide by zero.
+        assert_eq!(rosh_state(3, 0.0, 0.0), "P3 0%");
     }
 
     #[test]
