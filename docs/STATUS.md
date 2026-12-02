@@ -1,7 +1,45 @@
 # Status
 
-Last updated: the Rift Colossus, its caldera and the jungle temple,
-2026-12-01.
+Last updated: the Giant Mole, assist gold and a low-health pulse,
+2026-12-02.
+
+## 2026-12-02 — The Giant Mole, assist gold and a low-health pulse
+
+- **A new tunnelling champion.** `The Giant Mole` (cache NPC 6499, models
+  12076 + 12075/12074/12077, idle 3309, walk 3313, attack 3311) is a melee
+  tank built around committing to the ground. Its passive, **Tunnel
+  Fighter**, drives a spike out every third basic attack. **Mud Sling** (Q)
+  is a slowing skillshot that splits into two clods at max rank. **Burrow**
+  (W) is the signature: he dives untargetable to the cursor and breaks
+  ground with a knock-up, leaving a slowing furrow at max rank. **Dirt
+  Mound** (E) shields and hastes nearby allies; at max rank it cleanses him.
+  **Mole Machine** (R) is a long untargetable tunnel that damages everything
+  it passes and bursts out with a wide knock-up and a burning furrow at max
+  rank. Four talent tiers and a `GIANT_MOLE` recommended build ship with him.
+- **Mole-hunter items.** Three cache-icon items join the shop: **Mole claw**
+  (2400, every third hit shreds armour), **Moleskin cloak** (3400, 5%
+  damage reduction) and **Mole slippers** (2400, a 45 s haste active).
+- **Assist gold** (design note next step 3). A hero kill now pays half its
+  300 base gold split evenly between the assisting heroes, for the player
+  and bots alike. The killer keeps the last-hit gold, first blood and the
+  shutdown bounty. The player's share floats over the victim and prints
+  `ASSIST +N` in the feed.
+- **Bounty on the scoreboard** (next step 4). The Tab board gains a Bounty
+  column: a three-kill streak shows the shutdown gold on that row before
+  the fight rather than only in the feed afterwards.
+- **Low-health feedback** (next step 5). Below 25% health the post pass
+  pulses a red edge vignette, and a slowed cache thud plays as a heartbeat.
+  The pulse quickens as health empties; healing eases it away. Death still
+  takes priority with the existing grey grade.
+- Checked: `cargo test -p rift-client` 264 passed, 4 ignored, 0 failed;
+  `cargo test -p rift-ui` passed. `--champion giant_mole --demo-abilities
+  --demo-level 25` loaded the model and cast Q and W before the screenshot
+  hook; a fountain capture shows the model, bars and ability icons, and an
+  `--ui-live --demo-scoreboard` capture shows the new Bounty column. The
+  generated [BALANCE.md](BALANCE.md) puts the Mole at 826 effective health,
+  25 total DPS and 245 burst at level 1, inside the flag thresholds.
+  Not yet checked by a person in a full 5v5, and the Mole's E cleanse,
+  max-rank furrows and item line still need a live feel pass.
 
 ## 2026-12-01 — The Rift Colossus, a TzHaar caldera and Karamja jungle ruins
 

@@ -1,12 +1,68 @@
 # MOBA design notes
 
-Working notes from the 2026-12-01 feel pass. The goal was to round out the
-match experience rather than add another system: make movement read as
-character, make a signature ability read as a swoop, give the losing side a
-brake, and give the game an audio identity without shipping a single asset.
+Working notes from the 2026-12-01 feel pass, extended by the 2026-12-02
+comeback/readability pass. The goal is to round out the match experience
+rather than add another system: make movement read as character, make a
+signature ability read as a swoop, give the losing side a brake, and give the
+game an audio identity without shipping a single asset.
 
 Every asset named here is read from the pinned OSRS cache at runtime. No cache
 bytes, images, models, sounds or music are committed.
+
+## The 2026-12-02 pass: assists, visible bounties and danger
+
+The 2026-12-01 log ended with three open feel gaps: assists only counted on
+the scoreboard, a shutdown bounty was invisible until the kill feed printed
+it, and nothing at the screen edge told a player they were about to die. The
+genre answer is consistent:
+
+- **Assists are part of the economy, not just the stat sheet.** League and
+  Dota both pay helpers a share of the kill (50% of the base in League's
+  modern formula, split among assistants; Dota's unreliable-gold assist
+  pools are more baroque). A helper who sets up a kill should be able to
+  finish an item, or the support role quietly starves.
+- **A bounty has to be visible before the fight.** The kill-feed line is a
+  post-mortem; the target needs to know the enemy carry is worth 300 before
+  committing. League surfaces bounties on the scoreboard and in the HUD;
+  Dota does it with a gold-tinted streak marker. We put the shutdown gold
+  in a dedicated Bounty column so the whole team can read the next target.
+- **Low health is a channel, not a number.** Riot's clarity guidance and
+  the GDC death-feedback talk both say the player must feel the state
+  change, not hunt for it on a bar. A pulsing edge vignette plus a
+  heartbeat is the cheapest readable version: it does not move the camera
+  or cover the fight, and it is silent above 25%.
+- **A new champion is a new question.** The roster had ten melee tanks and
+  no committed burrower. The Giant Mole asks "can I make you fight on my
+  ground?" rather than "can I out-stat you?": untargetable underground
+  movement, ground-break knock-ups and a slow furrow. His counterplay is
+  the same as his strength - the landing point is telegraphed by the
+  cursor and the tunnel is a straight line.
+
+| Area | Change | Where |
+|---|---|---|
+| Economy | Assists split half a hero kill's base gold | `animated/score.rs`, `animated.rs` |
+| Readability | Bounty column on the Tab scoreboard | `crates/ui/src/hud/scoreboard.rs`, `ui_live.rs` |
+| Feel | Red edge pulse and heartbeat under 25% health | `post.wgsl`, `renderer.rs`, `main.rs` |
+| Content | The Giant Mole champion, kit, talents and build | `data/champions/giant_mole.json` |
+| Content | Mole claw, Moleskin cloak, Mole slippers | `data/items/items.json` |
+
+### Why these numbers
+
+Assist gold uses half of the 300 base hero-kill gold: one helper gets 150,
+two get 75 each, three get 50 each. This is deliberately smaller than
+League's modern assist pool but larger than a minion wave, and it does not
+compound with the shutdown bonus. The killer still gets the full last-hit
+gold plus first blood/shutdown, so a solo pick is still the best personal
+play; the helper share is what keeps a support's item clock moving.
+
+The Mole's level-1 paper line is 826 effective health, 25 total DPS and 245
+burst (the report flags nothing after the first R tuning pass). His ultimate
+is a commitment tool, not a free escape: 1400 range, 80 seconds, and a
+straight tunnel that can be body-blocked or punished on the landing. The
+W max-rank furrow and the R max-rank burning furrow are the mastery
+rewards; they turn a clean engage into a zone the enemy has to walk around.
+
+## The 2026-12-01 pass: movement, a swoop, a comeback valve and music
 
 ## What the genre says
 
@@ -180,15 +236,17 @@ alive. If one side can take it for free, the map has a problem.
    damage, root duration and the 5-minute respawn to the actual match clock.
 2. **Aegis HUD.** The shield is readable over its holder as an overhead
    label; a real buff-slot icon is the next step.
-3. **Assist gold.** Shutdowns are personal; assists still only count for the
-   scoreboard. A capped assist share (50% of base) is the next comeback lever.
-4. **Objective bounty UI.** The bounty is only in the feed today. A small gold
-   tag on the scoreboard row would make the target legible before a fight.
-5. **Low-health feedback.** A heartbeat/vignette at 25% health; the death
-   grade already exists in the post pass.
+3. ~~**Assist gold.**~~ Done 2026-12-02: half a hero kill's base gold,
+   split evenly, player and bots alike.
+4. ~~**Objective bounty UI.**~~ Done 2026-12-02: the Tab scoreboard's
+   Bounty column shows the shutdown gold on the row.
+5. ~~**Low-health feedback.**~~ Done 2026-12-02: pulsing red edge vignette
+   and a slowed cache heartbeat under 25% health.
 6. **More gait roles.** Wing-flap for Kree, a run cycle for the Ranger, and a
    heavy Greegree form with its own stomp.
 7. **Music by region and combat.** Karamja Jam is a good match bed, but a
    biome-aware or combat-intensity layer would follow the MOBA pacing better.
 8. **Movement lab.** Play the five drills from `MOVEMENT.md` with the monkey
    and a heavy, then write the tuned values back into the champion files.
+9. **Mole feel pass.** The W/R landing points, the E ally cleanse and the
+   three new item timings need a person in a real fight.
