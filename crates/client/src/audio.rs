@@ -73,6 +73,11 @@ pub fn trim_leading_silence(samples: &[i16]) -> &[i16] {
     &samples[start..]
 }
 
+/// Volume of the combat layer when a fight is fully engaged.
+const COMBAT_VOLUME: f32 = 0.11;
+/// Seconds for the combat layer to answer a change in threat.
+const COMBAT_FADE: f32 = 0.35;
+
 pub struct Audio {
     output: Option<(rodio::OutputStream, rodio::OutputStreamHandle)>,
     sounds: HashMap<u32, Option<Arc<Vec<i16>>>>,
@@ -83,6 +88,10 @@ pub struct Audio {
     music_sink: Option<rodio::Sink>,
     music_track: Option<(u32, u32)>,
     music_volume: f32,
+    /// A second sink under the match bed: the combat layer, by intensity.
+    combat_sink: Option<rodio::Sink>,
+    combat_track: Option<(u32, u32)>,
+    combat_volume: f32,
     music_enabled: bool,
     music_name: String,
 }
@@ -111,6 +120,9 @@ impl Audio {
             music_sink: None,
             music_track: None,
             music_volume: 0.0,
+            combat_sink: None,
+            combat_track: None,
+            combat_volume: 0.0,
             music_enabled,
             music_name: String::new(),
         }
@@ -217,11 +229,85 @@ impl Audio {
         } else {
             DEFAULT_MUSIC_VOLUME
         };
+        // Step back under the combat layer, so the fight has the foreground
+        // without ever losing the match's own melody.
+        let duck = 1.0 - 0.55 * (self.combat_volume / COMBAT_VOLUME).clamp(0.0, 1.0);
+        let target = target * duck;
         let blend = 1.0 - (-dt / 0.45).exp();
         self.music_volume += (target - self.music_volume) * blend;
         if let Some(sink) = &self.music_sink {
             sink.set_volume(self.music_volume);
         }
+    }
+
+    /// Fade the combat layer in and out with `intensity` (0..1). It is a
+    /// second, looping cache track under the match bed; the match music is
+    /// ducked while it is audible. Call every frame with 0 outside a match.
+    pub fn update_combat(&mut self, cache: &rift_cache::Cache, intensity: f32, dt: f32) {
+        if !self.music_enabled() {
+            return;
+        }
+        let intensity = intensity.clamp(0.0, 1.0);
+        if intensity <= 0.01 {
+            if self.combat_volume > 0.0 {
+                self.combat_volume = (self.combat_volume - dt / 0.5).max(0.0);
+                if let Some(sink) = &self.combat_sink {
+                    sink.set_volume(self.combat_volume);
+                }
+                if self.combat_volume == 0.0 {
+                    self.stop_combat();
+                }
+            }
+            return;
+        }
+        let pick = self.music_config.combat.clone();
+        let key = (pick.index, pick.track);
+        if self.combat_track != Some(key) {
+            let Some(song) = self.song(cache, pick.index, pick.track) else {
+                self.stop_combat();
+                return;
+            };
+            self.stop_combat();
+            let Some((_, handle)) = &self.output else {
+                return;
+            };
+            let sink = match rodio::Sink::try_new(handle) {
+                Ok(sink) => sink,
+                Err(err) => {
+                    tracing::warn!("music: combat sink unavailable: {err}");
+                    return;
+                }
+            };
+            sink.set_volume(0.0);
+            sink.append(MusicSource::new(song, true, 0.9));
+            self.combat_sink = Some(sink);
+            self.combat_track = Some(key);
+            self.combat_volume = 0.0;
+            tracing::info!("music: combat layer {}", pick.name);
+        }
+        let target = COMBAT_VOLUME * intensity;
+        let blend = 1.0 - (-dt / COMBAT_FADE).exp();
+        self.combat_volume += (target - self.combat_volume) * blend;
+        if let Some(sink) = &self.combat_sink {
+            sink.set_volume(self.combat_volume);
+        }
+    }
+
+    /// Decode the combat track ahead of the first fight.
+    pub fn preload_combat(&mut self, cache: &rift_cache::Cache) {
+        if !self.music_enabled() {
+            return;
+        }
+        let pick = self.music_config.combat.clone();
+        self.song(cache, pick.index, pick.track);
+    }
+
+    pub fn stop_combat(&mut self) {
+        if let Some(sink) = self.combat_sink.take() {
+            sink.stop();
+        }
+        self.combat_track = None;
+        self.combat_volume = 0.0;
     }
 
     pub fn stop_music(&mut self) {

@@ -556,6 +556,8 @@ pub struct MusicConfig {
     pub select: TrackPick,
     #[serde(default = "default_match")]
     pub match_track: TrackPick,
+    #[serde(default = "default_combat")]
+    pub combat: TrackPick,
     #[serde(default = "default_victory")]
     pub victory: TrackPick,
     #[serde(default = "default_defeat")]
@@ -587,6 +589,15 @@ fn default_match() -> TrackPick {
         index: 6,
         track: 362,
         name: "Karamja Jam".into(),
+        gain: 0.0,
+    }
+}
+
+fn default_combat() -> TrackPick {
+    TrackPick {
+        index: 6,
+        track: 24,
+        name: "Attack 1".into(),
         gain: 0.0,
     }
 }
@@ -636,6 +647,7 @@ impl Default for MusicConfig {
             menu: default_menu(),
             select: default_select(),
             match_track: default_match(),
+            combat: default_combat(),
             victory: default_victory(),
             defeat: default_defeat(),
             jingles: default_jingles(),
@@ -754,6 +766,7 @@ mod tests {
         let config: MusicConfig = serde_json::from_str(&text).expect("music json");
         assert_eq!(config.match_track.index, 6);
         assert_eq!(config.match_track.track, 362);
+        assert_eq!(config.combat.track, 24);
         assert_eq!(config.select.track, 16);
         assert!(config.jingles.contains_key("first_blood"));
         assert!(config.jingles.contains_key("shutdown"));

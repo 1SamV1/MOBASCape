@@ -2,6 +2,7 @@
   "menu": { "index": 6, "track": 0, "name": "Born to Do This" },
   "select": { "index": 6, "track": 16, "name": "Scape Main" },
   "match_track": { "index": 6, "track": 362, "name": "Karamja Jam" },
+  "combat": { "index": 6, "track": 24, "name": "Attack 1" },
   "victory": { "index": 6, "track": 528, "name": "Victory is Mine" },
   "defeat": { "index": 6, "track": 331, "name": "Scape Sad" },
   "jingles": {
