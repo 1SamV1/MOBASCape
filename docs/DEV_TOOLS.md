@@ -179,6 +179,9 @@ it to see where load time goes before optimising.
   phase 3, kill it, claim the dropped Aegis and die once to exercise the
   second life. The log reports health, the drop, the holder and the
   phase transitions.
+- `--demo-result` (with `--bots`): fill the score book with hero damage
+  and kills, then set the match finished so the `--ui-live` results panel
+  can be captured without playing a full match.
 - `--mute`: no sound. `--shots` and `--benchmark` are always silent.
 - `--no-music`: keep sound effects but leave the cache music bed off. The
   bed follows the screen: menu, hero select, match, victory or defeat.

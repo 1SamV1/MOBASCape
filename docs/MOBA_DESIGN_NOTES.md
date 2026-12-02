@@ -62,6 +62,45 @@ straight tunnel that can be body-blocked or punished on the landing. The
 W max-rank furrow and the R max-rank burning furrow are the mastery
 rewards; they turn a clean engage into a zone the enemy has to walk around.
 
+## The 2026-12-02 second pass: closing the match and item counterplay
+
+The first pass ended fights better; the match still ended on a border and a
+title. A MOBA's last screen is part of the loop, not decoration: it is where
+the player reads what happened, sees who carried, and decides to queue
+again. Post-match UX studies and Dota's own post-game tabs agree on the
+useful core — K/D/A, damage, gold, CS, items, an MVP, and a single obvious
+way back into the game.
+
+The same research applies to the shop. The item roster had plenty of stat
+sticks and damage actives, but no way to *answer* a catch: no stasis to dodge
+a burst window, no cleanse to break a chain. Those are the item-slot
+counterplay verbs in League, Dota and Deadlock, and they make the shop a
+live decision rather than a shopping list.
+
+| Area | Change | Where |
+|---|---|---|
+| Match loop | Results screen with both teams, damage bars, MVP, Play again and Main menu | `crates/ui/src/hud/result.rs`, `ui_live.rs`, `main.rs` |
+| Stats | Per-hero damage to heroes on the score book | `animated/score.rs` |
+| Items | `stasis` and `cleanse` active types | `item_effects.rs`, `animated/gear.rs` |
+| Items | Ring of stone and Holy wrench | `data/items/items.json` |
+
+### Why these pieces
+
+The results panel is deliberately one screen, not a tabbed post-game client:
+the match prototype has no server history yet, so the useful payload is the
+scoreboard plus damage and an MVP. **Hero damage** is tracked only for
+hero-on-hero hits, which is the number players compare after a fight; farm
+and structure damage would reward different behaviour and belong in a later
+post-game tab. The MVP formula weights kills and assists first, then damage,
+farm and net worth, so a support with a high assist count can beat a
+high-damage loser.
+
+**Petrify** is a real stasis, not a shield: the holder cannot act either, so
+it buys a cooldown window at the cost of tempo. **Sanctify** is the direct
+answer to the new web/root/stun chains and to venom/bleed builds; it removes
+the damage-over-time fields as well as the control. Both are 45-75 second
+actives, so they decide one fight rather than every fight.
+
 ## The 2026-12-01 pass: movement, a swoop, a comeback valve and music
 
 ## What the genre says
@@ -250,3 +289,10 @@ alive. If one side can take it for free, the map has a problem.
    and a heavy, then write the tuned values back into the champion files.
 9. **Mole feel pass.** The W/R landing points, the E ally cleanse and the
    three new item timings need a person in a real fight.
+10. ~~**Results screen.**~~ Done 2026-12-02: dimmed final panel with both
+    teams, hero damage, MVP, Play again and Main menu.
+11. **Results in the old HUD.** The assembled interface has the final
+    screen; the dev overlay still shows only the victory/defeat border.
+12. **Utility item feel pass.** Petrify and Sanctify need a live check:
+    are their cooldowns short enough to be answers, long enough to be
+    choices?

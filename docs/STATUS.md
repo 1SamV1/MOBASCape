@@ -1,7 +1,38 @@
 # Status
 
-Last updated: the Giant Mole, assist gold and a low-health pulse,
-2026-12-02.
+Last updated: the results screen and two utility relics, 2026-12-02.
+
+## 2026-12-02 — A results screen, hero damage and two utility relics
+
+- **The match now ends on a screen, not a border.** When a nexus falls
+  under `--ui-live`, a dimmed results panel takes over: VICTORY or DEFEAT,
+  the final score and clock, both teams' K/D/A, CS, net worth, cache item
+  icons and **hero damage bars**, with the match's **MVP** picked out in
+  gold. **PLAY AGAIN** starts a clean match with the same hero; **MAIN
+  MENU** returns to the menu. Enter/Space and Esc do the same from the
+  keyboard. The old HUD keeps its victory/defeat border.
+- **Hero damage is tracked per line** (`ScoreBook`): every hero-on-hero
+  hit adds to that hero's damage, so the results bars are real match data,
+  not a second simulation.
+- **Two utility relics** join the shop, aimed at the counterplay the item
+  roster was missing:
+  - **Ring of stone** (3000): +220 health, +8 armor, 5% damage reduction;
+    *Petrify* makes you untargetable and unable to act for 2.5 s (75 s).
+  - **Holy wrench** (2800): +80 health, +100 mana, health/mana regen;
+    *Sanctify* removes slows, roots, stuns, silences and damage over time,
+    then grants a 120 shield (50 s).
+  Both are `defensive` actives, so bots save them for a losing fight.
+- **New active types**: `stasis` and `cleanse` in `item_effects`, run by
+  `animated/gear.rs`. Stasis uses the existing affliction untargetable
+  timer; cleanse clears the movement, action and damage-over-time fields.
+- Checked: `cargo test -p rift-client` 265 passed, 4 ignored, 0 failed;
+  `cargo test -p rift-ui` passed (including new results-layout tests).
+  `--ui-live --demo-result --bots --champion giant_mole` captured the
+  victory panel with both teams, damage bars, MVP and buttons; the
+  results layout was corrected after the first capture so the score line
+  no longer collides with the column headers.
+  Not yet checked: a human 5v5 finish, Play again / Main menu by mouse in
+  a real match, and the live feel of Petrify/Sanctify.
 
 ## 2026-12-02 — The Giant Mole, assist gold and a low-health pulse
 

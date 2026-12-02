@@ -234,8 +234,9 @@ All objects from the cache, placed through the map format
 2. ~~**Scoreboard** on Tab: both teams' K/D/A, CS, gold and items.~~ Done
    2026-11-27 under `--ui-live`: every hero's K/D/A with kill credit and
    assists (`animated::score`), CS, net worth and cache item icons.
-3. **Victory and defeat screen:** per-player K/D/A, CS, gold, items, damage
-   bars; Play again and Main menu.
+3. ~~**Victory and defeat screen:** per-player K/D/A, CS, gold, items, damage
+   bars; Play again and Main menu.~~ Done 2026-12-02 under `--ui-live`
+   (`crates/ui/src/hud/result.rs`, `--demo-result`).
 4. Tier list and match history need the server (M7/M8); park until then.
 
 ## Progress
