@@ -62,6 +62,34 @@ straight tunnel that can be body-blocked or punished on the landing. The
 W max-rank furrow and the R max-rank burning furrow are the mastery
 rewards; they turn a clean engage into a zone the enemy has to walk around.
 
+## The 2026-12-02 third pass: the Aegis in hand and music under the fight
+
+Two readability gaps remained after the results screen. The Aegis had an
+overhead label but no place in the HUD chrome, so a holder had to look up
+from the fight to know the second life was live. And the match bed was one
+loop from minute one to the nexus, which flattens the genre's pacing.
+
+The audio references are consistent about two rules: the music should
+respond to threat, and it should get out of the way of the sounds that
+matter. Lyra drives a 0-1 combat intensity from player damage and nearby
+fire; Ghost of Tsushima's threat value gates stems; the practical lesson is
+that a **low, continuous combat layer under a ducked match bed** works
+better in a busier mix than a full track swap. We used a second looping
+cache song for that layer rather than cutting the match theme's phrase.
+
+| Area | Change | Where |
+|---|---|---|
+| Readability | Aegis chip/bar with cache shield and countdown | `hud.rs`, `ui_live.rs`, `ability_bar.rs` |
+| Audio | Combat layer from Attack 1, match bed ducking | `audio.rs`, `data/music.json` |
+| Audio | Combat intensity from enemy distance and low health | `main.rs` |
+
+The combat layer is deliberately locked to **visible** enemy champions and
+a 900/1500-unit ring, not to a global "in combat" flag: walking past a brush
+or a dead lane should not bring the war drums back. The low-health clause
+keeps the layer up through a retreat where the player cannot see the
+enemy but the fight is not over. On the other side, the match bed ducks only
+to 45% of its normal gain, so the melody stays present under the rhythm.
+
 ## The 2026-12-02 second pass: closing the match and item counterplay
 
 The first pass ended fights better; the match still ended on a border and a
@@ -273,8 +301,8 @@ alive. If one side can take it for free, the map has a problem.
 
 1. **Rosh balance.** Play a full 5v5 pit fight and tune 3600 HP, slam
    damage, root duration and the 5-minute respawn to the actual match clock.
-2. **Aegis HUD.** The shield is readable over its holder as an overhead
-   label; a real buff-slot icon is the next step.
+2. ~~**Aegis HUD.**~~ Done 2026-12-02: a gold shield chip and countdown in
+   both HUDs, with the overhead label kept for the unit.
 3. ~~**Assist gold.**~~ Done 2026-12-02: half a hero kill's base gold,
    split evenly, player and bots alike.
 4. ~~**Objective bounty UI.**~~ Done 2026-12-02: the Tab scoreboard's
@@ -283,8 +311,8 @@ alive. If one side can take it for free, the map has a problem.
    and a slowed cache heartbeat under 25% health.
 6. **More gait roles.** Wing-flap for Kree, a run cycle for the Ranger, and a
    heavy Greegree form with its own stomp.
-7. **Music by region and combat.** Karamja Jam is a good match bed, but a
-   biome-aware or combat-intensity layer would follow the MOBA pacing better.
+7. ~~**Music by region and combat.**~~ Done 2026-12-02: Attack 1 fades in
+   as a combat layer while the match bed ducks under it.
 8. **Movement lab.** Play the five drills from `MOVEMENT.md` with the monkey
    and a heavy, then write the tuned values back into the champion files.
 9. **Mole feel pass.** The W/R landing points, the E ally cleanse and the
@@ -296,3 +324,5 @@ alive. If one side can take it for free, the map has a problem.
 12. **Utility item feel pass.** Petrify and Sanctify need a live check:
     are their cooldowns short enough to be answers, long enough to be
     choices?
+13. **Combat mix by ear.** Check Attack 1 against hit/cast effects on the
+    680M speakers; raise the match duck if the layer masks ability cues.

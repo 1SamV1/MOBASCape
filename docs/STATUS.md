@@ -1,6 +1,27 @@
 # Status
 
-Last updated: the results screen and two utility relics, 2026-12-02.
+Last updated: Aegis HUD and a combat music layer, 2026-12-02.
+
+## 2026-12-02 — Aegis HUD and a combat music layer
+
+- **The Aegis is visible without hunting for it.** The holder sees a gold
+  chip above the ability bar in `--ui-live` and a matching bar above the
+  team buff in the legacy HUD: cache-baked Elysian shield, gold outline and
+  the seconds left. The overhead `AEGIS 240S` label remains for the unit.
+- **The match now has a combat layer.** `Audio` owns a second cache track
+  (`Attack 1`, index 6 / track 24) that fades in when an enemy hero is
+  visible within 1500 units, harder within 900, and stays high while the
+  player is below 45% health with an enemy near. The match bed ducks under
+  it; both fade out on victory, defeat, menu and hero select. The combat
+  song is decoded at match start, so the first fight does not hitch.
+- **New asset**: the Attack 1 cache track pick is authored in
+  `data/music.json`; no audio bytes are committed.
+- Checked: `cargo test -p rift-client` 265 passed, 4 ignored, 0 failed;
+  `cargo test -p rift-ui` passed. `--ui-live --demo-rosh` shows the Aegis
+  chip at 238 s in the ability-bar corner. A `--demo-awowogei` run logs
+  `music: combat layer Attack 1` as the rival spawns, and the match bed
+  continues under it. Not yet checked by ear on the 680M speakers, and the
+  240 s/75 s Aegis-to-Petrify overlap is still a live feel check.
 
 ## 2026-12-02 — A results screen, hero damage and two utility relics
 
