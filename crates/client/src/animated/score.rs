@@ -28,7 +28,7 @@ pub struct HeroScore {
 }
 
 /// What a hero's death did to the score book.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KillCredit {
     /// The hero given the kill, if any.
     pub killer: Option<usize>,
@@ -38,6 +38,9 @@ pub struct KillCredit {
     pub victim_streak: u32,
     /// This was the match's first hero kill.
     pub first_blood: bool,
+    /// Enemy heroes who helped but did not land the killing blow, oldest
+    /// hit first. They share the assist gold (see `assist_gold`).
+    pub assists: Vec<usize>,
 }
 
 /// A recent hit by one hero on another: victim, attacker, seconds left.
@@ -107,9 +110,11 @@ impl ScoreBook {
             score.streak += 1;
             killer_streak = score.streak;
         }
+        let mut assists = Vec::new();
         for &helper in &recent {
             if Some(helper) != credited {
                 self.entry(helper).assists += 1;
+                assists.push(helper);
             }
         }
         // The slate is clean for the victim's next life.
@@ -123,6 +128,7 @@ impl ScoreBook {
             killer_streak,
             victim_streak,
             first_blood,
+            assists,
         }
     }
 
@@ -147,6 +153,7 @@ mod tests {
         assert!(credit.first_blood);
         assert_eq!(credit.killer_streak, 1);
         assert_eq!(credit.victim_streak, 0);
+        assert_eq!(credit.assists, vec![3, 1]);
         assert_eq!(book.get(2).kills, 1);
         assert_eq!(book.get(1).assists, 1);
         assert_eq!(book.get(3).assists, 1);

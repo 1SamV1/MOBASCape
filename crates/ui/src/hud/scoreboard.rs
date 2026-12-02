@@ -40,6 +40,8 @@ const CS_W: i32 = 38;
 const ITEMS_X: i32 = 322;
 const ITEM: i32 = 20;
 const ITEM_GAP: i32 = 2;
+const BOUNTY_X: i32 = 462;
+const BOUNTY_W: i32 = 44;
 const GOLD_RIGHT: i32 = 532;
 
 /// Rows a team block takes: one even for an empty team, so its header
@@ -167,6 +169,15 @@ pub fn draw(theme: &Theme, list: &mut DrawList, board: &ScoreboardState) {
             ink.quiet,
         );
         list.text(font, "Items", area.x + ITEMS_X * s, baseline, ink.quiet);
+        centred(
+            list,
+            font,
+            "Bounty",
+            area.x + BOUNTY_X * s,
+            BOUNTY_W * s,
+            baseline,
+            ink.quiet,
+        );
         right(
             list,
             font,
@@ -333,6 +344,21 @@ fn draw_row(
             );
         }
     }
+
+    let bounty = if row.bounty > 0 {
+        format!("+{}", row.bounty)
+    } else {
+        String::new()
+    };
+    centred(
+        list,
+        font,
+        &bounty,
+        area.x + BOUNTY_X * s,
+        BOUNTY_W * s,
+        baseline,
+        ink.yellow,
+    );
 
     right(
         list,

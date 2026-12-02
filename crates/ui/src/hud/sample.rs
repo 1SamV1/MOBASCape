@@ -654,6 +654,7 @@ pub fn scoreboard() -> ScoreboardState {
         assists: kda[2],
         creep_score: cs,
         gold,
+        bounty: 0,
         items: (0..items).map(|n| format!("icon.item.sample{n}")).collect(),
         portrait: None,
         respawn_seconds: None,
@@ -668,6 +669,7 @@ pub fn scoreboard() -> ScoreboardState {
     ];
     blue[1].me = true;
     blue[1].portrait = Some("portrait.self".to_string());
+    blue[3].bounty = 300;
     let mut red = vec![
         row("Kree'arra", 12, [3, 2, 1], 94, 8100, 4),
         row("Cerberus", 11, [1, 3, 2], 70, 6400, 3),

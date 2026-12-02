@@ -257,6 +257,8 @@ pub struct ScoreRow {
     pub creep_score: u32,
     /// Net worth: gold in hand plus what the items cost.
     pub gold: u32,
+    /// Shutdown gold on this hero's head, 0 below a three-kill streak.
+    pub bounty: u32,
     /// Theme sprite roles for up to six items, in buying order.
     pub items: Vec<String>,
     /// Theme sprite role for the portrait, when one is baked.

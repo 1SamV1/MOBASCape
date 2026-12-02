@@ -5601,8 +5601,9 @@ impl AnimatedScene {
         if target_kind.is_champion() {
             let credit = self.score.hero_died(index, hero_killer);
             let shutdown = victim_streak >= 3 && credit.killer.is_some();
-            self.pay_kill_bonus(index, credit);
-            self.announce_hero_kill(index, credit, shutdown, victim_streak);
+            self.pay_kill_bonus(index, &credit);
+            self.pay_assist_gold(index, &credit);
+            self.announce_hero_kill(index, &credit, shutdown, victim_streak);
         } else if matches!(target_kind, UnitKind::MeleeMinion | UnitKind::RangedMinion)
             && let Some(hero) = hero_killer
         {
@@ -5743,7 +5744,7 @@ impl AnimatedScene {
 
     /// First blood and shutdown gold, paid to the hero the score book
     /// credits (including a minion or tower finish that a hero set up).
-    fn pay_kill_bonus(&mut self, victim: usize, credit: score::KillCredit) {
+    fn pay_kill_bonus(&mut self, victim: usize, credit: &score::KillCredit) {
         let Some(killer) = credit.killer else {
             return;
         };
@@ -5767,6 +5768,29 @@ impl AnimatedScene {
         tracing::info!("gold: team {team} hero {killer} earns {bonus} first-blood/shutdown bonus");
     }
 
+    /// Assist gold: half a hero kill's base gold, split evenly between the
+    /// helpers. The killer's own bounty sits on top (first blood, shutdown).
+    /// Shared by the player and the bots, like every other reward.
+    fn pay_assist_gold(&mut self, victim: usize, credit: &score::KillCredit) {
+        let share = assist_gold(credit.assists.len());
+        if share == 0 {
+            return;
+        }
+        for &helper in &credit.assists {
+            self.units[helper].gold = self.units[helper].gold.saturating_add(share);
+            if helper == self.player_index {
+                let pos =
+                    self.units[victim].pos + Vec3::Y * (self.units[victim].bar_height + 300.0);
+                self.gold_pop(pos, share);
+                self.kill_feed.push((format!("ASSIST +{share}"), 5.0));
+            }
+        }
+        tracing::info!(
+            "gold: hero {victim} kill assists {:?} earn {share} each",
+            credit.assists
+        );
+    }
+
     /// A hero kill's centre announcement, kill feed line and fanfare. Only
     /// events the player can see or needs to know about speak: first blood,
     /// the player's own streak, a shutdown, and enemy streaks high enough to
@@ -5774,7 +5798,7 @@ impl AnimatedScene {
     fn announce_hero_kill(
         &mut self,
         victim: usize,
-        credit: score::KillCredit,
+        credit: &score::KillCredit,
         shutdown: bool,
         victim_streak: u32,
     ) {
@@ -7768,8 +7792,19 @@ fn boss_gold(n: u32) -> u32 {
 /// Shutdown gold for ending a hero's streak: 3 kills pays 100, and each kill
 /// beyond that adds 50. This is a comeback lever: the bigger the spree, the
 /// more the other team can take back by stopping it.
-fn shutdown_gold(streak: u32) -> u32 {
+pub(crate) fn shutdown_gold(streak: u32) -> u32 {
     100 + streak.saturating_sub(3) * 50
+}
+
+/// Gold each assisting hero receives. Half of a hero kill's base gold is
+/// split evenly, like modern League and Dota: the killer gets the last-hit
+/// gold and their bounty, helpers get a smaller, guaranteed share.
+fn assist_gold(assistants: usize) -> u32 {
+    if assistants == 0 {
+        return 0;
+    }
+    let base = reward_for(UnitKind::Player).1 as f32;
+    (base * 0.5 / assistants as f32).round() as u32
 }
 
 /// The name a kill streak earns in the kill feed and centre announcement.
@@ -8819,6 +8854,15 @@ mod tests {
         assert_eq!(streak_title(9), Some("GODLIKE"));
         assert_eq!(streak_title(12), Some("LEGENDARY"));
         assert_eq!(FIRST_BLOOD_GOLD, 100);
+    }
+
+    #[test]
+    fn assists_share_half_a_hero_kill_between_them() {
+        // 300 base gold; one helper takes 150, three take 50 each.
+        assert_eq!(assist_gold(0), 0);
+        assert_eq!(assist_gold(1), 150);
+        assert_eq!(assist_gold(2), 75);
+        assert_eq!(assist_gold(3), 50);
     }
 
     #[test]

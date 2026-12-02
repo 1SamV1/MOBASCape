@@ -94,6 +94,11 @@ pub fn score_row(
         assists: score.assists,
         creep_score: score.cs,
         gold: gold + items.iter().map(|item| item.cost).sum::<u32>(),
+        bounty: if score.streak >= 3 {
+            crate::animated::shutdown_gold(score.streak)
+        } else {
+            0
+        },
         items: items
             .iter()
             .filter(|item| item.obj.is_some())
@@ -1289,6 +1294,7 @@ mod tests {
             false,
         );
         assert_eq!(row.gold, 1950);
+        assert_eq!(row.bounty, 0);
         // Only items with a cache model have an icon to draw.
         assert_eq!(row.items, vec!["icon.item.sword".to_string()]);
         assert_eq!(row.respawn_seconds, Some(7));
@@ -1301,6 +1307,10 @@ mod tests {
         let me = score_row("You".into(), 5, score, 0, &[], None, true);
         assert_eq!(me.portrait.as_deref(), Some("portrait.self"));
         assert_eq!(me.respawn_seconds, None);
+        // A three-kill streak puts the shutdown bounty on the row.
+        let hot = crate::animated::score::HeroScore { streak: 3, ..score };
+        let bounty = score_row("You".into(), 8, hot, 0, &[], None, true);
+        assert_eq!(bounty.bounty, 100);
     }
 
     #[test]
