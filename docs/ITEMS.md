@@ -116,6 +116,7 @@ cooldown jumps up (a cast).
 | Guthan's warspear | 3400 | +40 dmg, +180 hp | **Infestation** (lifesteal) |
 | Torag's hammers | 3400 | +36 dmg, +220 hp, +8 armor | **Corruption** (on hit) |
 | Kraken tentacle | 1200 | +12 dmg, +60 hp | **Grasp** (on hit) |
+| Mole claw | 2400 | +34 dmg, +80 hp, +10% AS | **Burrowing strikes** (on hit, every third attack) |
 
 ### Ranged
 
@@ -182,6 +183,7 @@ cooldown jumps up (a cast).
 | Mystic robe bottom | 1200 | +180 hp, +25 mana, +8% AP | - |
 | Black d'hide body | 1800 | +220 hp, +8 armor, +5% AS | - |
 | Karil's leathertop | 3000 | +300 hp, +12 armor, +15 move, +10% AS | - |
+| Moleskin cloak | 3400 | +320 hp, +18 armor | **Mole's hide** (damage reduction) |
 
 ### Jewellery
 
@@ -222,6 +224,7 @@ cooldown jumps up (a cast).
 | Primordial boots (from Dragon boots) | 4200 | +12 dmg, +100 hp, +35 move | *Active:* **Primordial stomp** (nova, 30s) |
 | Pegasian boots (from Ranger boots) | 4200 | +8 dmg, +45 move, +10% AS | *Active:* **Pegasus sprint** (haste, 25s) |
 | Eternal boots (from Infinity boots) | 4200 | +80 hp, +40 mana, +30 move, +12% AP | *Active:* **Arcane tide** (restore, 60s) |
+| Mole slippers | 2400 | +80 hp, +55 move | *Active:* **Burrow dash** (haste, 45s) |
 
 ## Fusions
 

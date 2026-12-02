@@ -29,5 +29,11 @@
     "mystic_boots", "amulet_of_glory", "infinity_boots", "salve_amulet_ei",
     "ancient_staff", "fury", "staff_of_the_dead", "eternal_boots",
     "amulet_of_blood_fury", "lightbearer", "harmonised_nightmare_staff"
+  ],
+  "GIANT_MOLE": [
+    "bronze_sword", "leather_boots", "amulet_of_accuracy", "mole_claw",
+    "mole_slippers", "warrior_ring", "rune_platebody", "moleskin_cloak",
+    "dragon_platelegs", "dragon_warhammer", "guardian_boots", "bandos_chestplate",
+    "amulet_of_torture", "elysian_spirit_shield", "infernal_cape"
   ]
 }

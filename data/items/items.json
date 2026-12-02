@@ -1680,5 +1680,52 @@
     ],
     "fuse": ["fury", "ring_of_life"],
     "recipe_cost": 1000
+  },
+  {
+    "id": "mole_claw",
+    "name": "Mole claw",
+    "obj": 7416,
+    "category": "melee",
+    "color": [150, 112, 76],
+    "cost": 2400,
+    "damage": 34,
+    "health": 80,
+    "attack_speed": 10,
+    "passives": [
+      {
+        "name": "Burrowing strikes",
+        "type": "on_hit",
+        "every": 3,
+        "statuses": [{"type": "armor_shred", "amount": 12, "duration": 4}]
+      }
+    ]
+  },
+  {
+    "id": "moleskin_cloak",
+    "name": "Moleskin cloak",
+    "obj": 7418,
+    "category": "armour",
+    "color": [124, 98, 68],
+    "cost": 3400,
+    "health": 320,
+    "armor": 18,
+    "passives": [{"name": "Mole's hide", "type": "damage_reduction", "pct": 0.05}]
+  },
+  {
+    "id": "mole_slippers",
+    "name": "Mole slippers",
+    "obj": 23285,
+    "category": "boots",
+    "color": [132, 102, 72],
+    "cost": 2400,
+    "speed": 55,
+    "health": 80,
+    "active": {
+      "name": "Burrow dash",
+      "cooldown": 45,
+      "type": "haste",
+      "pct": 0.35,
+      "duration": 3
+    }
   }
 ]

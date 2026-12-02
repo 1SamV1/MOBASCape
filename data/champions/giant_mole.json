@@ -1,0 +1,448 @@
+{
+  "name": "The Giant Mole",
+  "role": "TUNNEL TANK",
+  "class": "MELEE",
+  "tagline": "Burrows under the fight and breaks ground under your feet.",
+  "model": 12076,
+  "attachments": [12075, 12074, 12077],
+  "idle": 3309,
+  "walk": 3313,
+  "attack_anim": 3311,
+  "attack_hit": 0.35,
+  "scale": 0.9,
+  "health": 650,
+  "mana": 230,
+  "damage": 14,
+  "armor": 27.0,
+  "attack_range": 260,
+  "attack_interval": 1.15,
+  "speed": 410,
+  "ranged_auto": false,
+  "weight": 84,
+  "attack_windup": 0.3,
+  "abilities": [
+    {
+      "key": "Q",
+      "name": "MUD SLING",
+      "description": "Hurls a clod of mud that damages and slows the first enemy it hits. At max rank it splits into two clods.",
+      "ranks": [
+        {
+          "damage": 55,
+          "range": 900,
+          "cooldown": 8
+        },
+        {
+          "damage": 75,
+          "range": 950,
+          "cooldown": 7.5
+        },
+        {
+          "damage": 95,
+          "range": 1000,
+          "cooldown": 7
+        },
+        {
+          "damage": 120,
+          "range": 1050,
+          "cooldown": 6.5
+        }
+      ]
+    },
+    {
+      "key": "W",
+      "name": "BURROW",
+      "description": "Dives underground and surfaces at the cursor, untouchable on the way, knocking up enemies where he breaks ground. At max rank the broken ground lingers and slows.",
+      "ranks": [
+        {
+          "damage": 60,
+          "range": 650,
+          "cooldown": 14
+        },
+        {
+          "damage": 85,
+          "range": 700,
+          "cooldown": 13
+        },
+        {
+          "damage": 110,
+          "range": 750,
+          "cooldown": 12
+        },
+        {
+          "damage": 140,
+          "range": 800,
+          "cooldown": 11
+        }
+      ]
+    },
+    {
+      "key": "E",
+      "name": "DIRT MOUND",
+      "description": "Piles up a mound of earth that shields him and nearby allies and briefly speeds them up. At max rank the shield also cleanses him.",
+      "damage_label": "Shield",
+      "ranks": [
+        {
+          "damage": 70,
+          "range": 450,
+          "cooldown": 18
+        },
+        {
+          "damage": 95,
+          "range": 500,
+          "cooldown": 17
+        },
+        {
+          "damage": 125,
+          "range": 550,
+          "cooldown": 16
+        },
+        {
+          "damage": 160,
+          "range": 600,
+          "cooldown": 15
+        }
+      ]
+    },
+    {
+      "key": "R",
+      "name": "MOLE MACHINE",
+      "description": "Revs an ancient mole machine and tunnels to the cursor, tearing through everything on the way and bursting out with a knock-up. At max rank the machine leaves a burning furrow.",
+      "ranks": [
+        {
+          "damage": 130,
+          "range": 1400,
+          "cooldown": 80
+        },
+        {
+          "damage": 180,
+          "range": 1500,
+          "cooldown": 72
+        },
+        {
+          "damage": 230,
+          "range": 1600,
+          "cooldown": 64
+        }
+      ]
+    }
+  ],
+  "ability_icons": [364, 122, 118, 119],
+  "kit": {
+    "passive_name": "Tunnel Fighter",
+    "passive": {
+      "type": "nth_attack",
+      "n": 3,
+      "radius": 180,
+      "damage": 30
+    },
+    "abilities": [
+      {
+        "cost": 30,
+        "cooldown": 8,
+        "color": [156, 116, 72],
+        "actions": [
+          {
+            "type": "projectile",
+            "visual": "earth_wave",
+            "speed": 1150,
+            "range": 900,
+            "damage": 55,
+            "width": 95,
+            "on_hit": [
+              {
+                "type": "slow",
+                "pct": 0.25,
+                "duration": 1.5
+              }
+            ],
+            "gfx": {
+              "sounds": {
+                "cast": {
+                  "id": 6963,
+                  "volume": 0.55,
+                  "speed": 0.8
+                }
+              }
+            }
+          }
+        ],
+        "mastery": [
+          {
+            "type": "projectile",
+            "visual": "earth_wave",
+            "speed": 1150,
+            "range": 900,
+            "damage": 55,
+            "width": 95,
+            "count": 2,
+            "spread": 16,
+            "on_hit": [
+              {
+                "type": "slow",
+                "pct": 0.25,
+                "duration": 1.5
+              }
+            ],
+            "gfx": {
+              "sounds": {
+                "cast": {
+                  "id": 6963,
+                  "volume": 0.55,
+                  "speed": 0.8
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "cost": 50,
+        "cooldown": 14,
+        "color": [172, 128, 82],
+        "actions": [
+          {
+            "type": "dash",
+            "distance": 650,
+            "speed": 1900,
+            "to_cursor": true,
+            "untargetable": true,
+            "land": [
+              {
+                "type": "area",
+                "at": "caster",
+                "radius": 240,
+                "damage": 60,
+                "on_hit": [
+                  {
+                    "type": "knockup",
+                    "duration": 0.55
+                  }
+                ],
+                "gfx": {
+                  "land": 1463
+                }
+              }
+            ]
+          }
+        ],
+        "mastery": [
+          {
+            "type": "dash",
+            "distance": 650,
+            "speed": 1900,
+            "to_cursor": true,
+            "untargetable": true,
+            "land": [
+              {
+                "type": "area",
+                "at": "caster",
+                "radius": 240,
+                "damage": 70,
+                "on_hit": [
+                  {
+                    "type": "knockup",
+                    "duration": 0.6
+                  }
+                ],
+                "gfx": {
+                  "land": 1463
+                }
+              },
+              {
+                "type": "zone",
+                "at": "caster",
+                "radius": 230,
+                "duration": 4,
+                "tick": 1,
+                "damage": 8,
+                "on_tick": [
+                  {
+                    "type": "slow",
+                    "pct": 0.2,
+                    "duration": 1
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "cost": 45,
+        "cooldown": 18,
+        "color": [164, 132, 92],
+        "actions": [
+          {
+            "type": "buff",
+            "shield": 70,
+            "allies": 450,
+            "move_speed": 0.2,
+            "duration": 2.5
+          }
+        ],
+        "mastery": [
+          {
+            "type": "buff",
+            "shield": 160,
+            "allies": 600,
+            "move_speed": 0.25,
+            "duration": 3,
+            "cleanse": true
+          }
+        ]
+      },
+      {
+        "cost": 100,
+        "cooldown": 80,
+        "color": [210, 154, 84],
+        "actions": [
+          {
+            "type": "dash",
+            "distance": 1400,
+            "speed": 2400,
+            "to_cursor": true,
+            "untargetable": true,
+            "damage": 150,
+            "on_hit": [
+              {
+                "type": "knockback",
+                "distance": 120
+              },
+              {
+                "type": "slow",
+                "pct": 0.3,
+                "duration": 2
+              }
+            ],
+            "land": [
+              {
+                "type": "area",
+                "at": "caster",
+                "radius": 320,
+                "damage": 90,
+                "on_hit": [
+                  {
+                    "type": "knockup",
+                    "duration": 0.8
+                  }
+                ],
+                "gfx": {
+                  "land": 1463
+                }
+              }
+            ]
+          }
+        ],
+        "mastery": [
+          {
+            "type": "dash",
+            "distance": 1600,
+            "speed": 2400,
+            "to_cursor": true,
+            "untargetable": true,
+            "damage": 220,
+            "on_hit": [
+              {
+                "type": "knockback",
+                "distance": 140
+              },
+              {
+                "type": "slow",
+                "pct": 0.35,
+                "duration": 2
+              }
+            ],
+            "land": [
+              {
+                "type": "area",
+                "at": "caster",
+                "radius": 360,
+                "damage": 120,
+                "on_hit": [
+                  {
+                    "type": "knockup",
+                    "duration": 0.9
+                  }
+                ],
+                "gfx": {
+                  "land": 1463
+                }
+              },
+              {
+                "type": "zone",
+                "at": "caster",
+                "radius": 300,
+                "duration": 5,
+                "tick": 1,
+                "damage": 18,
+                "on_tick": [
+                  {
+                    "type": "slow",
+                    "pct": 0.2,
+                    "duration": 1
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "source_npc": 6499,
+  "talents": [
+    [
+      {
+        "name": "Deep Pockets",
+        "type": "damage",
+        "amount": 12
+      },
+      {
+        "name": "Slippery",
+        "type": "move_speed",
+        "pct": 0.06
+      }
+    ],
+    [
+      {
+        "name": "Wide Burrow",
+        "type": "slot_range",
+        "slot": 1,
+        "pct": 0.2
+      },
+      {
+        "name": "Hard Earth",
+        "type": "slot_cooldown",
+        "slot": 0,
+        "pct": 0.15
+      }
+    ],
+    [
+      {
+        "name": "Furious Digging",
+        "type": "attack_speed",
+        "pct": 0.22
+      },
+      {
+        "name": "Tunnel Fighter",
+        "type": "slot_damage",
+        "slot": 2,
+        "pct": 0.2
+      }
+    ],
+    [
+      {
+        "name": "Mole Machine",
+        "type": "slot_cooldown",
+        "slot": 3,
+        "pct": 0.25
+      },
+      {
+        "name": "Earthshaker",
+        "type": "slot_damage",
+        "slot": 3,
+        "pct": 0.3
+      }
+    ]
+  ]
+}
