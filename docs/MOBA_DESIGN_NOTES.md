@@ -62,6 +62,28 @@ straight tunnel that can be body-blocked or punished on the landing. The
 W max-rank furrow and the R max-rank burning furrow are the mastery
 rewards; they turn a clean engage into a zone the enemy has to walk around.
 
+## The 2026-12-02 sixth pass: river runes
+
+Rosh gives the map a central fight; the river still lacked a reason to
+rotate through it on ordinary minutes. Dota's river runes are the small,
+repeatable answer: two known sites, a visible contest timer, and a reward
+that pays a roamer without adding another lane. They also make the river
+bridges matter outside the Rosh pull.
+
+This implementation uses the river's own authored polyline, not hardcoded
+map coordinates: the sites are the one-third and two-thirds points snapped
+to walkable ground. The cycle alternates Bounty and Regeneration so there
+is no random reward to learn; the rune is a 60-second window, and the
+objective panel and minimap carry the timer. The held marker is the same
+cache spot animation the teleport scroll uses, so no new art is shipped.
+
+| Area | Change | Where |
+|---|---|---|
+| Map | Two river rune sites from the river polyline | `animated.rs` |
+| Objective | Bounty (+90 gold, +60 XP) and Regeneration (25% missing) | `animated.rs` |
+| Readability | World marker, minimap dot, objectives line | `animated.rs`, `ui_live.rs` |
+| Objectives | Rosh phase/health and unclaimed Aegis time | `ui_live.rs` |
+
 ## The 2026-12-02 fifth pass: a mobility relic and the Aegis in the map
 
 The item shop already answered burst (Petrify) and control (Sanctify). The
@@ -374,3 +396,6 @@ alive. If one side can take it for free, the map has a problem.
 15. **Blink feel pass.** Check the Ring of dueling's wall-clipped landing
     and its 30 s cooldown in a real chase; it may want a shorter range or a
     longer cooldown once players start using it to escape every gank.
+16. **Rune feel pass.** Check the first rune's 45 s timer against the first
+    wave and the river bridges; a Bounty or Regeneration at 1:00 should
+    create a rotation, not a free pickup for whoever already stands there.

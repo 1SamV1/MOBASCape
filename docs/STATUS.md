@@ -1,6 +1,28 @@
 # Status
 
-Last updated: a blink relic and the Aegis on the minimap, 2026-12-02.
+Last updated: river power runes, 2026-12-02.
+
+## 2026-12-02 — River power runes
+
+- **Two river rune sites** are derived from the map's river polyline at the
+  third and two-thirds marks and snapped to the nearest walkable tile. A
+  rune spawns every 60 s, alternates **Bounty** and **Regeneration**, and
+  remains for 60 s.
+  - **Bounty**: +90 gold and +60 experience to the hero who takes it.
+  - **Regeneration**: restores up to 25% of missing health and mana.
+- Any living hero can claim a rune within 140 units + its body radius. The
+  claim drops the held cache marker, plays the pickup chime, bursts, and
+  floats the bounty over the player.
+- The live rune appears as a held cache marker in the world, a neutral dot
+  on the minimap, and a timed **River rune** line in the objectives panel.
+- The objectives panel now also shows the Rift Colossus's phase and health
+  share (`P2 48%`) and lists an unclaimed **Aegis of the Rift** with its
+  remaining time.
+- Checked: `cargo test -p rift-client` 268 passed, 4 ignored, 0 failed.
+  A `--spawn 2800 3006 --timescale 20` run logs `rune: Bounty rune at ...`
+  at the first site. Pickup and the world marker still need a person in a
+  live match; the site can be a few tiles from a requested spawn when the
+  river point snaps to land.
 
 ## 2026-12-02 — A blink relic and the Aegis on the minimap
 

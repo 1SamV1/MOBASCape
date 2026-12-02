@@ -100,9 +100,9 @@ designed for fast-paced low-team-count matches.
   item shop/inventory, cache-native HUD with OSRS hitmarks, item and ability
   icons, overhead plates, weighted movement with bound/stomp/glide gaits,
   first-blood and shutdown bounties, a TzHaar caldera with the three-phase
-  Rift Colossus and its Aegis, a Karamja jungle temple, a cache-MIDI
-  music bed with a combat layer, a post-match results screen, 117HD Core
-  lighting/atmosphere, HDR
+  Rift Colossus and its Aegis, river power runes, a Karamja jungle temple,
+  a cache-MIDI music bed with a combat layer, a post-match results screen,
+  117HD Core lighting/atmosphere, HDR
   bloom, cache-native ground textures, fogged minimap, click-to-move +
   hold-to-steer, auto-attacks, Q, and the stage 3 interface dev screen
 - `data/maps/karamja_rift/map.json` — lanes, structures, camps, biome pockets,
