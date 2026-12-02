@@ -62,6 +62,25 @@ straight tunnel that can be body-blocked or punished on the landing. The
 W max-rank furrow and the R max-rank burning furrow are the mastery
 rewards; they turn a clean engage into a zone the enemy has to walk around.
 
+## The 2026-12-02 fifth pass: a mobility relic and the Aegis in the map
+
+The item shop already answered burst (Petrify) and control (Sanctify). The
+missing counter-verb was **repositioning**: Blink is the genre's classic
+"buy an answer to bad positioning" item, and the map needed the dropped
+Aegis to stay legible when the camera is elsewhere.
+
+The implementation keeps Blink honest: the target is queued, then resolved
+24 steps from the far end back against the actual collision grid, so a
+blink into a wall lands at the last walkable tile rather than inside it.
+The 30 s cooldown and 700-unit range make it a committed choice, not a
+second movement key. The Aegis drop uses the minimap's neutral-camp marks,
+so no new map sprite or HUD state is needed for a time-limited objective.
+
+| Area | Change | Where |
+|---|---|---|
+| Items | Ring of dueling, `blink` active, collision-safe landing | `data/items/items.json`, `animated/gear.rs`, `animated.rs` |
+| Readability | Unclaimed Aegis shown as a minimap objective | `ui_live.rs` |
+
 ## The 2026-12-02 fourth pass: an answer to healing
 
 The last two item passes added a lot of sustain: regeneration, lifesteal,
@@ -352,3 +371,6 @@ alive. If one side can take it for free, the map has a problem.
 14. **Ahrim feel pass.** Check the Q pierce, the W patch's readability and
     whether the R storm's five pulses are a fight-turner or a screen
     cleaner in a real 5v5.
+15. **Blink feel pass.** Check the Ring of dueling's wall-clipped landing
+    and its 30 s cooldown in a real chase; it may want a shorter range or a
+    longer cooldown once players start using it to escape every gank.

@@ -1,6 +1,21 @@
 # Status
 
-Last updated: Ahrim the Blighted, an anti-sustain mage, 2026-12-02.
+Last updated: a blink relic and the Aegis on the minimap, 2026-12-02.
+
+## 2026-12-02 — A blink relic and the Aegis on the minimap
+
+- **Ring of dueling** (3200): +140 health, +50 mana, mana regeneration;
+  *Blink* jumps up to 700 units toward the cursor on a 30 s cooldown.
+  The jump is queued and resolved against the collision grid: it keeps
+  the far end of its range where the ground is open and stops at the last
+  walkable step in front of a wall. Bots use it as a defensive escape when
+  low and threatened, and it is in the SUPPORT recommended list.
+- **The unclaimed Aegis is on the minimap** as a neutral camp mark, so a
+  dropped second life is visible even when the camera is on another lane.
+- Checked: `cargo test -p rift-client` 266 passed, 4 ignored, 0 failed.
+  The new `blink_landing` unit test covers a clear line, a wall-clipped
+  line and a fully blocked line. The live item-key path and the Aegis
+  minimap mark still need a person in a match.
 
 ## 2026-12-02 — Ahrim the Blighted joins the roster
 
