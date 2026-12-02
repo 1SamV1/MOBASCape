@@ -1727,5 +1727,39 @@
       "pct": 0.35,
       "duration": 3
     }
+  },
+  {
+    "id": "ring_of_stone",
+    "name": "Ring of stone",
+    "obj": 6583,
+    "category": "jewellery",
+    "color": [150, 145, 130],
+    "cost": 3000,
+    "health": 220,
+    "armor": 8,
+    "passives": [{"name": "Stone skin", "type": "damage_reduction", "pct": 0.05}],
+    "active": {
+      "name": "Petrify",
+      "cooldown": 75,
+      "type": "stasis",
+      "duration": 2.5
+    }
+  },
+  {
+    "id": "holy_wrench",
+    "name": "Holy wrench",
+    "obj": 6714,
+    "category": "jewellery",
+    "color": [230, 220, 160],
+    "cost": 2800,
+    "health": 80,
+    "mana": 100,
+    "passives": [{"name": "Blessed focus", "type": "regen", "health": 3, "mana": 4}],
+    "active": {
+      "name": "Sanctify",
+      "cooldown": 50,
+      "type": "cleanse",
+      "shield": 120
+    }
   }
 ]

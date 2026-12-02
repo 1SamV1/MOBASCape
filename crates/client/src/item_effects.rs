@@ -201,6 +201,14 @@ pub enum ActiveEffect {
     },
     /// Every ability cooldown drops by `seconds`.
     Refresh { seconds: f32 },
+    /// Turn to stone: untargetable and unable to act for `duration`.
+    Stasis { duration: f32 },
+    /// Remove slows, roots, stuns, silences and damage over time, then
+    /// grant a small shield.
+    Cleanse {
+        #[serde(default)]
+        shield: f32,
+    },
 }
 
 fn pct(share: f32) -> String {
@@ -488,6 +496,20 @@ impl ActiveEffect {
             ActiveEffect::Refresh { seconds } => {
                 format!("Your ability cooldowns drop by {}.", secs(*seconds))
             }
+            ActiveEffect::Stasis { duration } => {
+                format!(
+                    "Become untargetable and unable to act for {}.",
+                    secs(*duration)
+                )
+            }
+            ActiveEffect::Cleanse { shield } => {
+                let extra = if *shield > 0.0 {
+                    format!(" and shield yourself for {shield:.0}")
+                } else {
+                    String::new()
+                };
+                format!("Remove slows, roots, stuns, silences and damage over time{extra}.")
+            }
         }
     }
 
@@ -495,7 +517,11 @@ impl ActiveEffect {
     pub fn defensive(&self) -> bool {
         matches!(
             self,
-            ActiveEffect::Shield { .. } | ActiveEffect::Restore { .. } | ActiveEffect::Haste { .. }
+            ActiveEffect::Shield { .. }
+                | ActiveEffect::Restore { .. }
+                | ActiveEffect::Haste { .. }
+                | ActiveEffect::Stasis { .. }
+                | ActiveEffect::Cleanse { .. }
         )
     }
 }
@@ -528,5 +554,23 @@ mod tests {
             claws.describe(),
             "Your next attack hits 4 times for 200% in all."
         );
+    }
+
+    #[test]
+    fn the_utility_actives_read_and_count_as_defensive() {
+        let ring: ActiveEffect =
+            serde_json::from_str(r#"{"type": "stasis", "duration": 2.5}"#).unwrap();
+        assert_eq!(
+            ring.describe(),
+            "Become untargetable and unable to act for 2.5 s."
+        );
+        assert!(ring.defensive());
+        let book: ActiveEffect =
+            serde_json::from_str(r#"{"type": "cleanse", "shield": 120}"#).unwrap();
+        assert_eq!(
+            book.describe(),
+            "Remove slows, roots, stuns, silences and damage over time and shield yourself for 120."
+        );
+        assert!(book.defensive());
     }
 }

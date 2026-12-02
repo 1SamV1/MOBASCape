@@ -22,18 +22,18 @@
     "bronze_platebody", "leather_boots", "ring_of_recoil", "ring_of_life",
     "amulet_of_glory", "steel_platebody", "rune_platebody", "bandos_boots",
     "dragon_platelegs", "guardian_boots", "dragon_platebody", "bandos_tassets",
-    "ring_of_suffering", "elysian_spirit_shield", "dinhs_bulwark"
+    "ring_of_stone", "ring_of_suffering", "elysian_spirit_shield", "dinhs_bulwark"
   ],
   "SUPPORT": [
     "staff_of_air", "leather_boots", "ring_of_wealth", "book_of_the_dead",
     "mystic_boots", "amulet_of_glory", "infinity_boots", "salve_amulet_ei",
-    "ancient_staff", "fury", "staff_of_the_dead", "eternal_boots",
+    "ancient_staff", "fury", "staff_of_the_dead", "holy_wrench", "eternal_boots",
     "amulet_of_blood_fury", "lightbearer", "harmonised_nightmare_staff"
   ],
   "GIANT_MOLE": [
     "bronze_sword", "leather_boots", "amulet_of_accuracy", "mole_claw",
     "mole_slippers", "warrior_ring", "rune_platebody", "moleskin_cloak",
     "dragon_platelegs", "dragon_warhammer", "guardian_boots", "bandos_chestplate",
-    "amulet_of_torture", "elysian_spirit_shield", "infernal_cape"
+    "ring_of_stone", "amulet_of_torture", "elysian_spirit_shield", "infernal_cape"
   ]
 }

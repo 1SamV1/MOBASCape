@@ -928,8 +928,56 @@ impl AnimatedScene {
                 }
                 self.emit_burst(pos + Vec3::Y * 100.0, [180, 150, 255], 24, 240.0, 12.0, 0.6);
             }
+            ActiveEffect::Stasis { duration } => {
+                let me = &mut self.units[unit];
+                me.cc.untargetable_timer = me.cc.untargetable_timer.max(*duration);
+                me.stun_timer = me.stun_timer.max(*duration);
+                me.path.clear();
+                me.path_index = 0;
+                me.moving = false;
+                me.attack_target = None;
+                me.attack_pending = false;
+                self.emit_burst(pos + Vec3::Y * 70.0, [170, 165, 150], 34, 180.0, 16.0, 0.9);
+            }
+            ActiveEffect::Cleanse { shield } => {
+                self.cleanse_unit(unit);
+                if *shield > 0.0 {
+                    let me = &mut self.units[unit];
+                    me.shield += shield;
+                    me.shield_timer = me.shield_timer.max(3.0);
+                }
+                self.emit_burst(pos + Vec3::Y * 80.0, [190, 230, 255], 26, 240.0, 14.0, 0.7);
+            }
         }
         Ok(())
+    }
+
+    /// Remove the crowd control and damage-over-time an item cleanse can
+    /// answer. Knock-ups, stasis and map-level effects stay.
+    fn cleanse_unit(&mut self, unit: usize) {
+        let me = &mut self.units[unit];
+        me.stun_timer = 0.0;
+        me.venom_timer = 0.0;
+        me.venom_damage = 0.0;
+        me.armor_reduction = 0.0;
+        me.armor_reduction_timer = 0.0;
+        let cc = &mut me.cc;
+        cc.slow_pct = 0.0;
+        cc.slow_timer = 0.0;
+        cc.root_timer = 0.0;
+        cc.fear_timer = 0.0;
+        cc.taunt_timer = 0.0;
+        cc.chill_stacks = 0;
+        cc.chill_timer = 0.0;
+        cc.heal_cut_timer = 0.0;
+        cc.disarm_timer = 0.0;
+        cc.silence_timer = 0.0;
+        cc.hex_timer = 0.0;
+        cc.mark_pct = 0.0;
+        cc.mark_timer = 0.0;
+        cc.frozen_timer = 0.0;
+        cc.shatter_timer = 0.0;
+        cc.shatter_frozen = false;
     }
 
     /// A bot's item actives: attacks and bursts when it is fighting a hero,

@@ -66,7 +66,9 @@ current-health bonus damage with a cap against non-heroes),
 
 Actives (`item_effects::ActiveEffect`): `special` (the next basic attack
 lands extra hits, statuses, a heal or a splash), `nova`, `bolt`,
-`shield`, `haste`, `rapid`, `restore`, `refresh`. Use one with its bag
+`shield`, `haste`, `rapid`, `restore`, `refresh`, `stasis` (untargetable
+but unable to act) and `cleanse` (removes slows, roots, stuns, silences
+and damage over time, then optionally shields). Use one with its bag
 slot key (1-6) while the shop is closed. A slot greys out on cooldown and
 shows its key in gold when the active is ready. Bots use offensive
 actives on the hero they are fighting, and defensive ones when they are
@@ -197,6 +199,8 @@ cooldown jumps up (a cast).
 | Seers ring | 2000 | +30 mana, +15% AP, +10% haste | - |
 | Archers ring | 2000 | +8 dmg, +40 range, +10% AS | - |
 | Ring of suffering (from Ring of recoil) | 3500 | +220 hp, +10 armor | **Suffering** (reflect) |
+| Ring of stone | 3000 | +220 hp, +8 armor | **Stone skin** (damage reduction); *Active:* **Petrify** (stasis, 75s) |
+| Holy wrench | 2800 | +80 hp, +100 mana | **Blessed focus** (regen); *Active:* **Sanctify** (cleanse + shield, 50s) |
 | Lightbearer | 3000 | +20 mana, +10% AP, +25% haste | - |
 | Ultor ring | 5000 | +22 dmg | **Ultor's bite** (armor pen) |
 | Venator ring | 5000 | +16 dmg, +15% AS | **Venator's eye** (crit) |
