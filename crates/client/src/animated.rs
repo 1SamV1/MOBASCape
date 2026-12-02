@@ -738,6 +738,39 @@ pub struct RoshState {
     base_range: f32,
 }
 
+/// What a river rune pays when a hero walks over it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuneKind {
+    /// Gold and experience for the hero who claims it.
+    Bounty,
+    /// A quarter of missing health and mana.
+    Regeneration,
+}
+
+impl RuneKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Bounty => "Bounty rune",
+            Self::Regeneration => "Regeneration rune",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Bounty => "Bounty",
+            Self::Regeneration => "Regeneration",
+        }
+    }
+}
+
+/// One rune waiting on the river, with its remaining lifetime.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RuneState {
+    pub kind: RuneKind,
+    pub pos: Vec3,
+    pub remaining: f32,
+}
+
 /// Which OSRS hitmark a floating combat number uses. The sprite and the
 /// number colour both come from the reference client, so damage, poison,
 /// venom, disease, healing and a blocked hit each read at a glance.
@@ -1079,6 +1112,12 @@ pub struct AnimatedScene {
     /// remains. Any hero, either team, may claim or deny it.
     pub aegis_drop: Option<(Vec3, f32)>,
     aegis_spark: f32,
+    /// River power runes: fixed sites, the live rune, its spawn timer and
+    /// the deterministic cycle counter.
+    pub rune: Option<RuneState>,
+    rune_sites: Vec<Vec3>,
+    rune_timer: f32,
+    rune_serial: u32,
     /// Bot heroes' minds (one per bot champion unit).
     pub bots: Vec<bots::BotBrain>,
     /// When each team next ganks or takes its region boss.
@@ -1580,6 +1619,7 @@ impl AnimatedScene {
                 base_range: unit.attack_range,
             }
         });
+        let rune_sites = rune_sites(scene);
         let mut animated = Self {
             units,
             player_index,
@@ -1669,6 +1709,10 @@ impl AnimatedScene {
             aegis: None,
             aegis_drop: None,
             aegis_spark: 0.0,
+            rune: None,
+            rune_sites,
+            rune_timer: 45.0,
+            rune_serial: 0,
             bots: Vec::new(),
             team_plans: [bots::TeamPlan::default(); 2],
             bot_status_timer: 30.0,
@@ -4058,6 +4102,7 @@ impl AnimatedScene {
         for (unit, target) in blinks {
             self.apply_blink(unit, target, height, collision);
         }
+        self.update_runes(dt);
         let pi = self.player_index;
         let player_spawn = self.player_spawn;
         let cooldown_rate = self.team_cooldown_rate(self.units[pi].team);
@@ -5089,6 +5134,130 @@ impl AnimatedScene {
             self.jingle_cues.push("shutdown");
             self.emit_burst(pos + Vec3::Y * 90.0, [255, 230, 140], 24, 300.0, 18.0, 0.9);
         }
+    }
+
+    /// Spawn, expire and claim the river power rune. A rune is a 60-second
+    /// objective at one of two river sites, alternating Bounty and
+    /// Regeneration; any living hero can take it.
+    fn update_runes(&mut self, dt: f32) {
+        if let Some(rune) = self.rune.as_mut() {
+            rune.remaining -= dt;
+            if rune.remaining <= 0.0 {
+                let pos = rune.pos;
+                self.rune = None;
+                self.rune_timer = 60.0;
+                self.remove_rune_glow(pos);
+            }
+        }
+        if self.rune.is_none() {
+            self.rune_timer -= dt;
+            if self.rune_timer <= 0.0 && !self.rune_sites.is_empty() {
+                let site = self.rune_sites[self.rune_serial as usize % self.rune_sites.len()];
+                let kind = if self.rune_serial % 2 == 0 {
+                    RuneKind::Bounty
+                } else {
+                    RuneKind::Regeneration
+                };
+                self.rune_serial = self.rune_serial.wrapping_add(1);
+                self.rune = Some(RuneState {
+                    kind,
+                    pos: site,
+                    remaining: 60.0,
+                });
+                self.gfx_hold_at(750, site, 60.0, 0.9);
+                self.emit_burst(site + Vec3::Y * 30.0, [140, 190, 255], 24, 220.0, 14.0, 0.8);
+                let nearest = self
+                    .units
+                    .iter()
+                    .filter(|unit| {
+                        unit.health > 0.0
+                            && (unit.kind == UnitKind::Player || unit.kind == UnitKind::BotChampion)
+                    })
+                    .map(|unit| planar_delta(unit.pos, site).length())
+                    .min_by(f32::total_cmp)
+                    .unwrap_or(0.0);
+                tracing::info!(
+                    "rune: {} at {:?} (nearest hero {nearest:.0})",
+                    kind.name(),
+                    site
+                );
+            }
+        }
+        let Some(rune) = self.rune else {
+            return;
+        };
+        let claimed = self
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, unit)| {
+                unit.health > 0.0
+                    && (unit.kind == UnitKind::Player || unit.kind == UnitKind::BotChampion)
+                    && planar_delta(unit.pos, rune.pos).length() <= 140.0 + unit.body_radius
+            })
+            .min_by(|(_, a), (_, b)| {
+                planar_delta(a.pos, rune.pos)
+                    .length()
+                    .total_cmp(&planar_delta(b.pos, rune.pos).length())
+            })
+            .map(|(index, _)| index);
+        let Some(holder) = claimed else {
+            return;
+        };
+        self.rune = None;
+        self.rune_timer = 60.0;
+        self.remove_rune_glow(rune.pos);
+        match rune.kind {
+            RuneKind::Bounty => {
+                let gold = 90u32;
+                self.units[holder].gold = self.units[holder].gold.saturating_add(gold);
+                if holder == self.player_index {
+                    self.grant_xp(60.0);
+                    self.gold_pop(rune.pos + Vec3::Y * 180.0, gold);
+                    if !self.announcement_pinned {
+                        self.announcement = Some(("BOUNTY RUNE +90".to_string(), 3.0));
+                    }
+                } else {
+                    self.bot_xp(holder, 60.0);
+                }
+            }
+            RuneKind::Regeneration => {
+                let (heal, mana) = {
+                    let me = &mut self.units[holder];
+                    let heal = (me.max_health - me.health)
+                        .max(0.0)
+                        .min(me.max_health * 0.25);
+                    let mana = (me.max_mana - me.mana).max(0.0).min(me.max_mana * 0.25);
+                    me.health += heal;
+                    me.mana += mana;
+                    (heal, mana)
+                };
+                if holder == self.player_index {
+                    if heal > 1.0 {
+                        self.push_hitsplat(holder, heal, HitsplatKind::Heal, None);
+                    }
+                    if mana > 1.0 {
+                        self.push_hitsplat(holder, mana, HitsplatKind::Heal, None);
+                    }
+                }
+            }
+        }
+        self.play_shared_sound("skill_point", rune.pos);
+        self.emit_burst(
+            rune.pos + Vec3::Y * 40.0,
+            [160, 220, 255],
+            26,
+            260.0,
+            16.0,
+            0.7,
+        );
+        tracing::info!("rune: hero {holder} claimed {}", rune.kind.name());
+    }
+
+    /// Drop the held rune graphic at `pos` without touching other effects.
+    fn remove_rune_glow(&mut self, pos: Vec3) {
+        self.spot_bursts
+            .retain(|burst| burst.spotanim != 750 || burst.pos.distance_squared(pos) > 1.0);
     }
 
     /// burst and a heal hitmark, and skip the death path entirely.
@@ -8460,15 +8629,37 @@ fn blink_landing(from: Vec3, target: Vec3, walkable: &impl Fn(f32, f32) -> bool)
     None
 }
 
-/// Shortest horizontal distance from a point to a line segment. Used by fast
-/// skillshots so a low frame rate or a high timescale cannot tunnel through a
-/// target between two sampled positions.
+/// Two rune sites a third and two thirds of the way down the river, snapped
+/// to the nearest walkable tile so a rune never sits inside a bridge edge.
+fn rune_sites(scene: &SceneData) -> Vec<Vec3> {
+    let Some(river) = scene.map.river.as_ref() else {
+        return Vec::new();
+    };
+    if river.points.len() < 3 {
+        return Vec::new();
+    }
+    let picks = [river.points.len() / 3, river.points.len() * 2 / 3];
+    let mut sites = Vec::new();
+    for &index in &picks {
+        let (tx, ty) = river.points[index];
+        let x = tx * 128.0 + 64.0;
+        let z = ty * 128.0 + 64.0;
+        if let Some((wx, wy)) = scene.collision.nearest_walkable_world(x, z) {
+            sites.push(scene.collision.world_of_tile(wx, wy, &scene.height));
+        }
+    }
+    sites
+}
+/// True when `pos` lies within a horizontal `radius` of `center`.
 fn in_mesh_range(pos: Vec3, center: Vec3, radius: f32) -> bool {
     let dx = pos.x - center.x;
     let dz = pos.z - center.z;
     dx * dx + dz * dz <= radius * radius
 }
 
+/// Shortest horizontal distance from a point to a line segment. Used by fast
+/// skillshots so a low frame rate or a high timescale cannot tunnel through a
+/// target between two sampled positions.
 fn segment_distance_xz(point: Vec3, from: Vec3, to: Vec3) -> f32 {
     let ab = planar_delta(from, to);
     let ap = planar_delta(from, point);
@@ -9103,6 +9294,13 @@ mod tests {
         assert!(blink_landing(Vec3::ZERO, Vec3::new(700.0, 0.0, 0.0), &|_, _| false).is_none());
         // A blink shorter than one tile is ignored.
         assert!(blink_landing(Vec3::ZERO, Vec3::new(8.0, 0.0, 0.0), &|_, _| true).is_none());
+    }
+
+    #[test]
+    fn rune_kinds_have_short_names_for_the_objective_panel() {
+        assert_eq!(RuneKind::Bounty.name(), "Bounty rune");
+        assert_eq!(RuneKind::Bounty.label(), "Bounty");
+        assert_eq!(RuneKind::Regeneration.label(), "Regeneration");
     }
 
     #[test]
