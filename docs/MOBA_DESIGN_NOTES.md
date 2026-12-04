@@ -9,6 +9,43 @@ game an audio identity without shipping a single asset.
 Every asset named here is read from the pinned OSRS cache at runtime. No cache
 bytes, images, models, sounds or music are committed.
 
+## The 2026-12-04 pass: expression, adaptive music and the Strangled champion
+
+Approved by the user after a research pass over Riot's emote dev blog, GDC's
+juice/readability talks, Dota's announcer packs and OSRS boss music. Everything
+below stays inside the cache-only asset rule: only ids and names are authored
+in the repo; no cache bytes, WAVs, MIDIs or PNGs are committed.
+
+| Area | Change | Where |
+|---|---|---|
+| Engine | Decode and apply Animaya skeletal animations | `crates/cache/src/animaya.rs`, `sequence.rs`, `model.rs` |
+| Champion | Vardorvis, a bleed/execute melee duelist | `data/champions/vardorvis.json`, `data/items/recommended.json` |
+| Expression | Four emotes (G) and four pings (H), with cooldowns, damage-interrupt and mute (M) | `crates/client/src/social.rs`, `animated.rs`, `main.rs`, `crates/ui/src/hud/wheel.rs` |
+| Audio | Match bed changes by biome pocket with an 0.8 s debounce and a real A/B fade | `crates/client/src/audio.rs`, `music.rs`, `data/music.json` |
+| Audio | Extra objective fanfares: rune, camp, Aegis, four pings | `data/music.json`, `animated.rs` |
+
+### Why these pieces
+
+- **Vardorvis was previously removed because his animations are Animaya.** The
+  cache contains the skeletal data in index 22 and the skin weights in model
+  49298; decoding it means a modern boss can finally join the roster without
+  baking a single frame. His kit uses existing data-driven actions: `bleed`
+  on every hit, an axe sweep, a repeating head zone, a two-charge dash with
+  `reset_below` + `kill_refund` for executes, and a rooted ultimate whose
+  mastery leaves a lingering bleed zone. Cache spotanims 377/1576/1579 carry
+  the blood language; cache sounds 7073/7092/7091/7119/7156 are his signature.
+- **Expression and strategy are different channels.** Riot's emote post draws
+  the line explicitly: pings are communication, emotes are emotion. Both get
+  ammo-style cooldowns (4 s / 2.5 s), and taking damage cancels the emote and
+  clears its overhead line, so a wheel never covers a teamfight. A wheel can
+  be muted locally with M; bots do not see or hear it in this prototype, which
+  is flagged as server work in `docs/NETCODE.md`.
+- **Music follows place, not just screen.** The match bed crossfades between
+  named OSRS tracks for the eight biome pockets (Spooky 2, Morytania, Ogre the
+  Top, Deep Wildy, Royale, Camelot, Elven Mist, Gnome Village) with Ambient
+  Jungle as the river default. A debounce stops edge thrashing; the old bed
+  fades out while the new one fades in and both duck under the combat layer.
+
 ## The 2026-12-02 pass: assists, visible bounties and danger
 
 The 2026-12-01 log ended with three open feel gaps: assists only counted on

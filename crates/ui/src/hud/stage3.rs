@@ -7,7 +7,7 @@ use crate::hud::layout::{Layout, Piece};
 use crate::hud::{
     ability_bar, ability_tooltip, announcements, chat, death, hitmarks, inventory, kill_feed,
     minimap, objectives, overhead, result, score_strip, scoreboard, shop, sketch, state::HudState,
-    target_panel, team_frames, tooltip, unit_plates,
+    target_panel, team_frames, tooltip, unit_plates, wheel,
 };
 use crate::theme::Theme;
 
@@ -65,6 +65,9 @@ pub fn build(theme: &Theme, layout: &Layout, state: &HudState) -> DrawList {
     if let Some(death) = state.death.as_ref() {
         death::draw(theme, &mut list, death);
     } else {
+        if let Some(wheel) = state.wheel.as_ref() {
+            wheel::draw(theme, &mut list, wheel);
+        }
         if state.shop.open {
             shop::draw(theme, &mut list, &state.shop, state.gold);
         }

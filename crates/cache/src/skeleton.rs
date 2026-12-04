@@ -734,6 +734,7 @@ mod tests {
             },
             frames: vec![rest, moved],
             framemaps: vec![framemap.clone(), framemap],
+            maya: None,
         }
     }
 

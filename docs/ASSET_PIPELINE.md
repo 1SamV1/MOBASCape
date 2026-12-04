@@ -123,7 +123,7 @@ tail and blocks are addressed by explicit offsets, not sequential parsing.
   root/group, 1 = translate, 2 = rotate, 3 = scale, 5 = alpha (ignored).
 - Sequence frame lengths are client ticks of 20 ms. The client interpolates
   between the current and next frame.
-- Animaya (sequence opcode 13/15) is decoded as metadata but not applied.
+- Animaya (sequence opcode 13/15) is decoded and applied. See §3b below.
 
 Commands:
 
@@ -155,6 +155,31 @@ cargo run -p rift-tools -- music 0 --out /tmp/login.mid
 cargo run -p rift-tools -- music 362 --out /tmp/karamja.mid
 cargo run -p rift-tools -- music-list --index 11
 ```
+
+## 3b. Animaya (skeletal animations)
+
+Modern bosses use Animaya instead of classic vertex-group frames. The decoder
+lives in `crates/cache/src/animaya.rs` and follows the client's `Animaya`,
+`Skeleton`, `Bone` and `Frames` classes:
+
+| Cache location | Contents |
+|---|---|
+| Sequence config (index 2 / archive 12) | opcode 13: `anim_maya_id` packed as `group << 16`; opcode 15: start/end frame |
+| Index 22 archive `anim_maya_id >> 16`, file 0 | skeleton id, curve target enum, bone/matrix index, channel enum, keyframes |
+| Framemap (index 1) tail | `u16` bone count, `u8` matrix count, then per bone an `i16` parent and per matrix 16 floats (bind matrix) plus 3 auxiliary floats |
+| Model (index 7) type 3 | when the Animaya header flag is set, a per-vertex list of `(bone index, weight)` pairs after the vertex skin bytes |
+
+A posed frame builds a local matrix per bone from rotation/translation/scale
+curves, composes parents, and sums `weight / 255 × (bind⁻¹ × world)` matrices
+over each vertex. Curve tangents are read but evaluated linearly, which is
+visually sufficient at the engine's 30 Hz tick. `AnimationClip::load` attaches
+a `MayaClip`, and `Model::animated_positions` returns its skinned cache-space
+vertices. If an archive is missing or malformed the clip falls back to its
+classic frames (or the rest pose), with a warning.
+
+Verified with `rift-tools animate 49298 10337` (Vardorvis idle) and an in-engine
+screenshot: model 49298 now animates and renders as the axe-wielding boss
+instead of a static mesh.
 
 ## 4. Working commands
 

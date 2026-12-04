@@ -19,6 +19,10 @@ pub struct Model {
     pub texture_coords: Option<Vec<i8>>,
     pub face_normals: Vec<[f32; 3]>,
     pub vertex_groups: Option<Vec<Vec<u32>>>,
+    /// Per-vertex bone indices for Animaya (skeletal) models.
+    pub animaya_groups: Option<Vec<Vec<u8>>>,
+    /// Per-vertex bone weights for Animaya models, parallel to `animaya_groups`.
+    pub animaya_scales: Option<Vec<Vec<u8>>>,
     /// Vertices that take a group's transforms without counting toward its
     /// pivot: parts bound to the nearest body limb by
     /// [`crate::skeleton::assemble`] (a foreign weapon, a crown). Keeping them
@@ -39,6 +43,8 @@ pub struct AnimationScratch {
     original: Vec<[i32; 3]>,
     frame_a: Vec<[i32; 3]>,
     frame_b: Vec<[i32; 3]>,
+    maya_a: Vec<[f32; 3]>,
+    maya_b: Vec<[f32; 3]>,
 }
 
 impl Model {
@@ -75,7 +81,7 @@ impl Model {
         let packed_transparency_flag = h.read_u8()?;
         let face_textures_flag = h.read_u8()?;
         let packed_groups_flag = h.read_u8()?;
-        let _animaya_flag = h.read_u8()?;
+        let animaya_flag = h.read_u8()?;
         let vertex_dx_len = h.read_u16()? as usize;
         let vertex_dy_len = h.read_u16()? as usize;
         let vertex_dz_len = h.read_u16()? as usize;
@@ -148,6 +154,26 @@ impl Model {
         let mut deltas =
             Buffer::new(&data[face_deltas_off..face_deltas_off + face_index_deltas_len]);
 
+        let mut animaya_buffer = if animaya_flag == 1 {
+            let start = packed_groups_off
+                + if packed_groups_flag == 1 {
+                    vertex_count
+                } else {
+                    0
+                };
+            Some(Buffer::new(
+                &data[start..packed_groups_off + packed_groups_len],
+            ))
+        } else {
+            None
+        };
+        let mut animaya_groups = animaya_buffer
+            .as_ref()
+            .map(|_| vec![Vec::new(); vertex_count]);
+        let mut animaya_scales = animaya_buffer
+            .as_ref()
+            .map(|_| vec![Vec::new(); vertex_count]);
+
         let mut vertex_x = vec![0i32; vertex_count];
         let mut vertex_y = vec![0i32; vertex_count];
         let mut vertex_z = vec![0i32; vertex_count];
@@ -183,6 +209,20 @@ impl Model {
             vertex_z[i] = acc_z;
             if let Some(groups) = packed_groups.as_mut() {
                 groups[i] = data[packed_groups_off + i];
+            }
+        }
+
+        if let Some(buffer) = animaya_buffer.as_mut() {
+            for i in 0..vertex_count {
+                let count = buffer.read_u8()? as usize;
+                let groups = &mut animaya_groups.as_mut().unwrap()[i];
+                let scales = &mut animaya_scales.as_mut().unwrap()[i];
+                groups.reserve(count);
+                scales.reserve(count);
+                for _ in 0..count {
+                    groups.push(buffer.read_u8()?);
+                    scales.push(buffer.read_u8()?);
+                }
             }
         }
 
@@ -252,6 +292,8 @@ impl Model {
             texture_coords,
             face_normals,
             vertex_groups,
+            animaya_groups,
+            animaya_scales,
             follow_groups: None,
             priority,
             face_alphas,
@@ -339,6 +381,8 @@ impl Model {
         } else {
             None
         };
+        let animaya_groups = None;
+        let animaya_scales = None;
 
         let (mut acc_x, mut acc_y, mut acc_z) = (0i32, 0i32, 0i32);
         for i in 0..vertex_count {
@@ -440,6 +484,8 @@ impl Model {
             },
             face_normals,
             vertex_groups,
+            animaya_groups,
+            animaya_scales,
             follow_groups: None,
             priority,
             face_alphas,
@@ -531,7 +577,16 @@ impl Model {
             original,
             frame_a,
             frame_b,
+            maya_a,
+            maya_b,
         } = scratch;
+        if let Some(maya) = clip.maya.as_ref() {
+            maya.positions(self, time_ms, maya_a, maya_b);
+            out.clear();
+            out.reserve(self.vertex_count);
+            out.extend_from_slice(maya_a);
+            return;
+        }
         original.clear();
         original.reserve(self.vertex_count);
         for ((&x, &y), &z) in self.vertex_x.iter().zip(&self.vertex_y).zip(&self.vertex_z) {
@@ -628,6 +683,8 @@ impl Model {
             texture_coords: None,
             face_normals: Vec::new(),
             vertex_groups: None,
+            animaya_groups: None,
+            animaya_scales: None,
             follow_groups: None,
             priority: parts.iter().map(|part| part.priority).max().unwrap_or(0),
             face_alphas: None,
@@ -695,6 +752,27 @@ impl Model {
                 // groups belong to a different model, and folding them into
                 // the base model's group slots corrupts the root pivot, which
                 // throws the base model's body vertices out of the mesh.
+            }
+
+            if parts.iter().any(|part| part.animaya_groups.is_some()) {
+                let groups = out.animaya_groups.get_or_insert_with(Vec::new);
+                let scales = out.animaya_scales.get_or_insert_with(Vec::new);
+                for vertex in 0..part.vertex_count {
+                    groups.push(
+                        part.animaya_groups
+                            .as_ref()
+                            .and_then(|all| all.get(vertex))
+                            .cloned()
+                            .unwrap_or_default(),
+                    );
+                    scales.push(
+                        part.animaya_scales
+                            .as_ref()
+                            .and_then(|all| all.get(vertex))
+                            .cloned()
+                            .unwrap_or_default(),
+                    );
+                }
             }
         }
 
@@ -1110,6 +1188,8 @@ mod tests {
             texture_coords: None,
             face_normals: vec![[0.0, 1.0, 0.0]],
             vertex_groups: Some(groups),
+            animaya_groups: None,
+            animaya_scales: None,
             follow_groups: None,
             priority: 0,
             face_alphas: None,

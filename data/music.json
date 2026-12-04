@@ -5,10 +5,28 @@
   "combat": { "index": 6, "track": 24, "name": "Attack 1" },
   "victory": { "index": 6, "track": 528, "name": "Victory is Mine" },
   "defeat": { "index": 6, "track": 331, "name": "Scape Sad" },
+  "biomes": {
+    "river": { "index": 6, "track": 90, "name": "Ambient Jungle" },
+    "dire_dark_magic": { "index": 6, "track": 11, "name": "Spooky 2" },
+    "dire_vampire": { "index": 6, "track": 48, "name": "Morytania" },
+    "dire_ogre": { "index": 6, "track": 224, "name": "Ogre the Top" },
+    "dire_goblin": { "index": 6, "track": 37, "name": "Deep Wildy" },
+    "radiant_human_city": { "index": 6, "track": 53, "name": "Royale" },
+    "radiant_human_keep": { "index": 6, "track": 104, "name": "Camelot" },
+    "radiant_elven_lands": { "index": 6, "track": 252, "name": "Elven Mist" },
+    "radiant_gnome_stronghold": { "index": 6, "track": 33, "name": "Gnome Village" }
+  },
   "jingles": {
     "first_blood": { "index": 11, "track": 9, "name": "First Blood" },
     "kill_streak": { "index": 11, "track": 3, "name": "Kill Streak" },
     "shutdown": { "index": 11, "track": 10, "name": "Shutdown" },
-    "objective": { "index": 11, "track": 12, "name": "Objective" }
+    "objective": { "index": 11, "track": 12, "name": "Objective" },
+    "ping_attack": { "index": 11, "track": 22, "name": "Ping Attack" },
+    "ping_defend": { "index": 11, "track": 23, "name": "Ping Defend" },
+    "ping_help": { "index": 11, "track": 28, "name": "Ping Help" },
+    "ping_omw": { "index": 11, "track": 30, "name": "Ping On My Way" },
+    "rune": { "index": 11, "track": 34, "name": "Rune" },
+    "camp": { "index": 11, "track": 35, "name": "Camp" },
+    "aegis": { "index": 11, "track": 41, "name": "Aegis" }
   }
 }

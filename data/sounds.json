@@ -32,5 +32,13 @@
   "kit_wall_stun": { "id": 3834, "volume": 0.75, "speed": 0.75 },
   "kit_hex": { "id": 2663, "volume": 0.6, "speed": 0.85 },
   "kit_grapple": { "id": 2735, "volume": 0.7, "speed": 0.8 },
-  "kit_refund": { "id": 3925, "volume": 0.45, "speed": 1.2 }
+  "kit_refund": { "id": 3925, "volume": 0.45, "speed": 1.2 },
+  "emote_wave": { "id": 2735, "volume": 0.5, "speed": 1.1 },
+  "emote_bow": { "id": 2266, "volume": 0.5, "speed": 0.9 },
+  "emote_clap": { "id": 3928, "volume": 0.5, "speed": 1.0 },
+  "emote_dance": { "id": 3925, "volume": 0.45, "speed": 1.1 },
+  "ping_attack": { "id": 3924, "volume": 0.5, "speed": 1.4 },
+  "ping_defend": { "id": 3925, "volume": 0.5, "speed": 1.0 },
+  "ping_help": { "id": 2266, "volume": 0.55, "speed": 1.2 },
+  "ping_omw": { "id": 3928, "volume": 0.5, "speed": 1.1 }
 }

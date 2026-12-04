@@ -511,6 +511,7 @@ fn base() -> HudState {
         }),
         scoreboard: None,
         result: None,
+        wheel: None,
     }
 }
 

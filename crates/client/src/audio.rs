@@ -88,6 +88,12 @@ pub struct Audio {
     music_sink: Option<rodio::Sink>,
     music_track: Option<(u32, u32)>,
     music_volume: f32,
+    /// Previous bed during a biome change, faded out under the new one.
+    outgoing_sink: Option<rodio::Sink>,
+    outgoing_volume: f32,
+    /// Debounced biome id: pocket edges must not swap tracks mid-step.
+    biome_key: Option<String>,
+    biome_hold: f32,
     /// A second sink under the match bed: the combat layer, by intensity.
     combat_sink: Option<rodio::Sink>,
     combat_track: Option<(u32, u32)>,
@@ -120,6 +126,10 @@ impl Audio {
             music_sink: None,
             music_track: None,
             music_volume: 0.0,
+            outgoing_sink: None,
+            outgoing_volume: 0.0,
+            biome_key: None,
+            biome_hold: 0.0,
             combat_sink: None,
             combat_track: None,
             combat_volume: 0.0,
@@ -194,18 +204,51 @@ impl Audio {
 
     /// Change the music bed with the game's mood. The sink is replaced only
     /// when the chosen track changes, then faded in under combat.
-    pub fn update_music(&mut self, cache: &rift_cache::Cache, mood: MusicMood, dt: f32) {
+    /// Select the bed for a screen, with a named biome override during a
+    /// match. A changed track fades in while the previous one fades out.
+    pub fn update_music(
+        &mut self,
+        cache: &rift_cache::Cache,
+        mood: MusicMood,
+        biome: Option<&str>,
+        dt: f32,
+    ) {
         if !self.music_enabled() {
             return;
         }
-        let pick = self.music_config.pick(mood).clone();
+        let candidate = biome
+            .filter(|_| mood == MusicMood::Match)
+            .map(str::to_string);
+        if candidate != self.biome_key {
+            self.biome_hold += dt;
+            if self.biome_hold >= 0.8 {
+                self.biome_key = candidate;
+                self.biome_hold = 0.0;
+            }
+        } else {
+            self.biome_hold = 0.0;
+        }
+        let pick = self
+            .biome_key
+            .as_deref()
+            .and_then(|key| self.music_config.biome(key))
+            .cloned()
+            .unwrap_or_else(|| self.music_config.pick(mood).clone());
         let key = (pick.index, pick.track);
         if self.music_track != Some(key) {
             let Some(song) = self.song(cache, pick.index, pick.track) else {
                 self.stop_music();
                 return;
             };
-            self.stop_music();
+            // Keep the outgoing bed alive long enough to crossfade. The
+            // combat layer and its duck are unchanged by a biome swap.
+            self.outgoing_sink = self.music_sink.take();
+            if self.outgoing_sink.is_some() {
+                self.outgoing_volume = self.music_volume;
+            }
+            self.music_track = None;
+            self.music_volume = 0.0;
+            self.music_name.clear();
             let Some((_, handle)) = &self.output else {
                 return;
             };
@@ -237,6 +280,17 @@ impl Audio {
         self.music_volume += (target - self.music_volume) * blend;
         if let Some(sink) = &self.music_sink {
             sink.set_volume(self.music_volume);
+        }
+        if self.outgoing_sink.is_some() {
+            self.outgoing_volume *= (-dt / 0.45).exp();
+            if self.outgoing_volume < 0.01 {
+                if let Some(sink) = self.outgoing_sink.take() {
+                    sink.stop();
+                }
+                self.outgoing_volume = 0.0;
+            } else if let Some(sink) = &self.outgoing_sink {
+                sink.set_volume(self.outgoing_volume);
+            }
         }
     }
 
@@ -314,6 +368,10 @@ impl Audio {
         if let Some(sink) = self.music_sink.take() {
             sink.stop();
         }
+        if let Some(sink) = self.outgoing_sink.take() {
+            sink.stop();
+        }
+        self.outgoing_volume = 0.0;
         self.music_track = None;
         self.music_name.clear();
         self.music_volume = 0.0;

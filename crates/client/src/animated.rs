@@ -1022,6 +1022,11 @@ pub struct AnimatedScene {
     pub sound_cues: Vec<crate::audio::SoundCue>,
     /// Short cache fanfares for first blood, streaks and objectives.
     pub jingle_cues: Vec<&'static str>,
+    /// One-shot emote clips loaded from the cache's classic sequences.
+    emote_clips: Vec<Option<Arc<AnimationClip>>>,
+    /// Remaining spam cooldowns, in seconds.
+    emote_cd: f32,
+    ping_cd: f32,
     rng_state: u32,
     pub effects: Vec<Effect>,
     /// Billboard sparks emitted by abilities, impacts and deaths.
@@ -1169,6 +1174,10 @@ pub struct AnimatedScene {
 impl AnimatedScene {
     pub fn new(cache: &Cache, scene: &SceneData, champion: &ChampionConfig) -> Result<Self> {
         let mut assets = UnitAssets::new(cache);
+        let emote_clips = crate::social::EMOTES
+            .iter()
+            .map(|emote| assets.clip(emote.sequence).ok())
+            .collect();
         let mut units = Vec::new();
 
         // The scattered critters are weak neutral jungle camps: they aggro
@@ -1652,6 +1661,9 @@ impl AnimatedScene {
             },
             sound_cues: Vec::new(),
             jingle_cues: Vec::new(),
+            emote_clips,
+            emote_cd: 0.0,
+            ping_cd: 0.0,
             rng_state: 0x9E37_79B9,
             effects: Vec::new(),
             particles: Vec::new(),
@@ -3672,6 +3684,73 @@ impl AnimatedScene {
         });
     }
 
+    /// Remaining emote cooldown, for the HUD's wheel.
+    pub fn emote_cooldown(&self) -> f32 {
+        self.emote_cd
+    }
+
+    /// Remaining ping cooldown, for the HUD's wheel.
+    pub fn ping_cooldown(&self) -> f32 {
+        self.ping_cd
+    }
+
+    /// Play a one-shot emote on the local hero. Framemap-0 heroes play the
+    /// cache animation; other skeletons fall back to overhead text and its
+    /// cache sound so the expression still reads.
+    pub fn play_emote(&mut self, slot: usize, muted: bool) -> bool {
+        let Some(def) = crate::social::EMOTES.get(slot) else {
+            return false;
+        };
+        if self.emote_cd > 0.0 {
+            return false;
+        }
+        let unit = self.player_index;
+        if self.player_can_wield {
+            if let Some(clip) = self.emote_clips.get(slot).cloned().flatten() {
+                if let Some(hero) = self.units.get_mut(unit) {
+                    hero.path.clear();
+                    hero.action = Some(ActionAnim::new(clip, 1.0));
+                }
+            }
+        }
+        self.say(unit, def.label);
+        if !muted {
+            self.play_sound(def.sound, self.units[unit].pos);
+        }
+        self.emote_cd = crate::social::EMOTE_COOLDOWN;
+        true
+    }
+
+    /// Place an strategic ping in the world, on the minimap and in the ears
+    /// of this client. Bots and other players do not see it yet.
+    pub fn play_ping(&mut self, slot: usize, pos: Vec3, muted: bool) -> bool {
+        let Some(def) = crate::social::PINGS.get(slot) else {
+            return false;
+        };
+        if self.ping_cd > 0.0 {
+            return false;
+        }
+        if !muted {
+            self.play_sound(def.sound, pos);
+            if !self.jingle_cues.contains(&def.jingle) {
+                self.jingle_cues.push(def.jingle);
+            }
+        }
+        self.scroll_pings.push((pos, 0, 6.0));
+        self.floats.push(FloatText {
+            pos: pos + Vec3::Y * 150.0,
+            text: def.label.to_string(),
+            style: FloatStyle::Label([255, 224, 120]),
+            life: 2.4,
+            scale: 1.2,
+            stack: 0,
+            unit: None,
+            tint: None,
+        });
+        self.ping_cd = crate::social::PING_COOLDOWN;
+        true
+    }
+
     /// Play a spell graphic once riding `unit` (a cast on the caster, a hit
     /// on a target). Ids that did not load are skipped.
     pub(crate) fn gfx_on(&mut self, id: u32, unit: usize, scale: f32) {
@@ -3881,6 +3960,22 @@ impl AnimatedScene {
             .map(|biome| biome.label.clone())
     }
 
+    /// Stable biome id for systems that need a key rather than a HUD label.
+    pub fn current_biome_id(&self) -> Option<&str> {
+        let pos = self.player_pos();
+        let tile_x = (pos.x / 128.0).floor() as i32;
+        let tile_y = (pos.z / 128.0).floor() as i32;
+        self.biomes
+            .iter()
+            .find(|biome| {
+                tile_x >= biome.origin.0
+                    && tile_y >= biome.origin.1
+                    && tile_x < biome.origin.0 + biome.rect.2 as i32
+                    && tile_y < biome.origin.1 + biome.rect.3 as i32
+            })
+            .map(|biome| biome.id.as_str())
+    }
+
     /// Aggregate the recent player damage by source, largest first.
     pub fn damage_sources(&self) -> Vec<(String, u32)> {
         damage_totals(
@@ -4052,6 +4147,8 @@ impl AnimatedScene {
         // Frame sounds play for the span each clip advances this tick.
         let start_clocks: Vec<AnimClock> = self.units.iter().map(AnimClock::of).collect();
         self.hud_time += dt;
+        self.emote_cd = (self.emote_cd - dt).max(0.0);
+        self.ping_cd = (self.ping_cd - dt).max(0.0);
         // Floating numbers drift up and fade, announcements and the kill feed
         // time out, and the minimap ping decays.
         let units = &self.units;
@@ -5132,6 +5229,9 @@ impl AnimatedScene {
                 self.announcement = Some((format!("{name} CLAIMED THE AEGIS"), 4.0));
             }
             self.jingle_cues.push("shutdown");
+            if !self.jingle_cues.contains(&"aegis") {
+                self.jingle_cues.push("aegis");
+            }
             self.emit_burst(pos + Vec3::Y * 90.0, [255, 230, 140], 24, 300.0, 18.0, 0.9);
         }
     }
@@ -5243,6 +5343,9 @@ impl AnimatedScene {
             }
         }
         self.play_shared_sound("skill_point", rune.pos);
+        if holder == self.player_index && !self.jingle_cues.contains(&"rune") {
+            self.jingle_cues.push("rune");
+        }
         self.emit_burst(
             rune.pos + Vec3::Y * 40.0,
             [160, 220, 255],
@@ -5694,6 +5797,11 @@ impl AnimatedScene {
         if index == self.player_index && amount > 0.0 {
             let label = self.damage_label(attacker_team, aggressor);
             self.record_damage(&label, amount);
+            // Taking a hit breaks an emote, like Riot's damage-interrupt,
+            // so a wheel gesture never hides a teamfight.
+            self.cancel_action(index);
+            self.floats
+                .retain(|float| !(float.style == FloatStyle::Say && float.unit == Some(index)));
         }
         if amount > 0.0 && self.casters.contains_key(&index) {
             self.kit_after_hit(index, amount, aggressor);
@@ -5911,6 +6019,9 @@ impl AnimatedScene {
                     && attacker_team < 2
                 {
                     grant_buff(&mut self.team_buffs[attacker_team as usize], kind);
+                    if attacker_team == 0 && !self.jingle_cues.contains(&"camp") {
+                        self.jingle_cues.push("camp");
+                    }
                     tracing::info!("buff: team {attacker_team} takes {}", kind.name());
                 }
             }

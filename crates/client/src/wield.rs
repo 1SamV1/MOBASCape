@@ -151,6 +151,8 @@ mod tests {
             texture_coords: None,
             face_normals: Vec::new(),
             vertex_groups: None,
+            animaya_groups: None,
+            animaya_scales: None,
             follow_groups: None,
             priority: 0,
             face_alphas: None,

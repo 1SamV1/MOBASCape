@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::animaya::MayaClip;
 use crate::buffer::Buffer;
 use crate::error::{Error, Result};
 use crate::store::Cache;
@@ -15,6 +16,8 @@ pub struct Sequence {
     pub priority: i32,
     pub stretches: bool,
     pub anim_maya_id: i32,
+    pub maya_start: u16,
+    pub maya_end: u16,
     pub vertical_offset: i8,
     pub debug_name: String,
     /// Sounds keyed by frame index (opcode 14).
@@ -111,8 +114,8 @@ impl Sequence {
                     }
                 }
                 15 => {
-                    b.read_u16()?;
-                    b.read_u16()?;
+                    def.maya_start = b.read_u16()?;
+                    def.maya_end = b.read_u16()?;
                 }
                 16 => def.vertical_offset = b.read_i8()?,
                 17 => {
@@ -179,11 +182,17 @@ pub struct AnimationClip {
     pub sequence: Sequence,
     pub frames: Vec<Frame>,
     pub framemaps: Vec<Framemap>,
+    /// Skeletal animation data, when the sequence uses Animaya instead of
+    /// classic vertex-group frames.
+    pub maya: Option<MayaClip>,
 }
 
 impl AnimationClip {
     /// Duration of one pass through the clip in milliseconds.
     pub fn loop_ms(&self) -> f32 {
+        if let Some(maya) = &self.maya {
+            return (maya.frame_count() as f32 * 20.0).max(20.0);
+        }
         self.sequence
             .frame_lengths
             .iter()
@@ -282,10 +291,23 @@ impl AnimationClip {
             framemaps.push(framemap);
         }
 
+        let maya = if sequence.anim_maya_id >= 0 {
+            match MayaClip::load(cache, &sequence) {
+                Ok(clip) => Some(clip),
+                Err(err) => {
+                    tracing::warn!("sequence {sequence_id}: Animaya load failed: {err:#}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
         Ok(Self {
             sequence,
             frames,
             framemaps,
+            maya,
         })
     }
 }
@@ -521,6 +543,7 @@ mod tests {
             sequence: Sequence::default(),
             frames: vec![frame],
             framemaps: vec![framemap],
+            maya: None,
         };
         clip.scale_group_transforms(&[11, 12], 0.0);
         assert_eq!(clip.frames[0].translator_x, vec![0, 20]);
@@ -549,6 +572,7 @@ mod tests {
             sequence: Sequence::default(),
             frames: vec![frame],
             framemaps: vec![framemap],
+            maya: None,
         };
 
         clip.damp_side_rotation(0.25);

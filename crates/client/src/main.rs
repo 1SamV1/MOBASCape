@@ -24,6 +24,7 @@ mod portraits;
 mod renderer;
 mod scene;
 mod scroll;
+mod social;
 mod spells;
 mod spotlight;
 mod ssao;
@@ -290,6 +291,9 @@ struct Cli {
     /// supports them. The benchmark enables this automatically.
     #[arg(long)]
     gpu_timing: bool,
+    /// Dev: open the ping wheel on startup, for screenshot verification.
+    #[arg(long)]
+    demo_social: bool,
     /// Dev: write a PNG of the presented frame, then exit.
     #[arg(long)]
     screenshot: Option<PathBuf>,
@@ -791,6 +795,13 @@ fn main() -> Result<()> {
         draw_distance: cli.draw_distance,
         renderer: None,
         held: HashSet::new(),
+        social_mode: if cli.demo_social {
+            Some(social::SocialMode::Ping)
+        } else {
+            None
+        },
+        social_selected: 0,
+        social_muted: false,
         focused: false,
         follow: true,
         mouse_pos: match cli.cursor.as_deref() {
@@ -979,6 +990,10 @@ struct App {
     draw_distance: f32,
     renderer: Option<Renderer>,
     held: HashSet<KeyCode>,
+    /// Expression overlay: G opens emotes, H opens pings.
+    social_mode: Option<social::SocialMode>,
+    social_selected: usize,
+    social_muted: bool,
     focused: bool,
     follow: bool,
     mouse_pos: (f64, f64),
@@ -1545,7 +1560,35 @@ impl ApplicationHandler for App {
 
                 if event.state == ElementState::Pressed {
                     self.held.insert(code);
-                    if code == KeyCode::Escape {
+                    if self.social_mode.is_some() {
+                        // The expression wheel owns input while it is open:
+                        // ability and movement keys must not leak through.
+                        if code == KeyCode::Escape {
+                            self.social_mode = None;
+                        } else if code == KeyCode::KeyG {
+                            self.social_mode = Some(social::SocialMode::Emote);
+                        } else if code == KeyCode::KeyH {
+                            self.social_mode = Some(social::SocialMode::Ping);
+                        } else if code == KeyCode::KeyM {
+                            self.social_muted = !self.social_muted;
+                            println!("expression sounds muted={}", self.social_muted);
+                        } else if let Some(slot) = digit_index(code) {
+                            if slot < social::EMOTES.len().max(social::PINGS.len()) {
+                                self.social_selected = slot;
+                                self.fire_social(slot);
+                            }
+                        }
+                        return;
+                    }
+                    if code == KeyCode::KeyG {
+                        self.social_mode = Some(social::SocialMode::Emote);
+                        self.social_selected = 0;
+                        self.play_ui_sound("shop_buy");
+                    } else if code == KeyCode::KeyH {
+                        self.social_mode = Some(social::SocialMode::Ping);
+                        self.social_selected = 0;
+                        self.play_ui_sound("shop_buy");
+                    } else if code == KeyCode::Escape {
                         if self.shop.open {
                             self.shop.open = false;
                         } else {
@@ -1835,7 +1878,12 @@ impl App {
                 None => MusicMood::Match,
             }
         };
-        self.audio.update_music(&self.cache, mood, dt);
+        let biome = if mood == MusicMood::Match {
+            self.animated.as_ref().and_then(|a| a.current_biome_id())
+        } else {
+            None
+        };
+        self.audio.update_music(&self.cache, mood, biome, dt);
         // A second cache track answers enemy pressure: quiet when the lanes
         // are calm, present in a fight, silent on every non-match screen.
         let combat = if self.menu.open || self.hero_select.open {
@@ -2136,6 +2184,7 @@ impl App {
             }
         }
 
+        let wheel = self.wheel_state();
         let Some(renderer) = self.renderer.as_mut() else {
             return;
         };
@@ -3439,6 +3488,7 @@ impl App {
                 (self.mouse_pos.0 as i32, self.mouse_pos.1 as i32),
                 self.selected,
                 self.demo_scoreboard || self.held.contains(&KeyCode::Tab),
+                wheel,
             );
             if self.ui_live {
                 self.ui_placed = placed;
@@ -3797,6 +3847,72 @@ impl App {
     }
 
     /// Play a shared interface sound at the listener.
+    /// Current expression wheel, as plain UI data.
+    fn wheel_state(&self) -> Option<rift_ui::hud::state::WheelState> {
+        use rift_ui::hud::state::{WheelEntry, WheelState};
+        let mode = self.social_mode?;
+        let (title, cooldown) = match mode {
+            social::SocialMode::Emote => (
+                "EMOTES  [1-4]  G",
+                self.animated.as_ref().map_or(0.0, |a| a.emote_cooldown()),
+            ),
+            social::SocialMode::Ping => (
+                "PINGS  [1-4]  H",
+                self.animated.as_ref().map_or(0.0, |a| a.ping_cooldown()),
+            ),
+        };
+        let entries = match mode {
+            social::SocialMode::Emote => social::EMOTES
+                .iter()
+                .map(|e| WheelEntry {
+                    label: e.label.to_string(),
+                    icon: None,
+                    cooldown,
+                })
+                .collect(),
+            social::SocialMode::Ping => social::PINGS
+                .iter()
+                .map(|p| WheelEntry {
+                    label: p.label.to_string(),
+                    icon: Some(p.icon.to_string()),
+                    cooldown,
+                })
+                .collect(),
+        };
+        Some(WheelState {
+            title: title.to_string(),
+            entries,
+            selected: self.social_selected,
+        })
+    }
+
+    /// Fire the highlighted emote or ping. Local prototype: the player
+    /// predicts its own expression; the server must own it once netcode
+    /// arrives (docs/NETCODE.md).
+    fn fire_social(&mut self, slot: usize) {
+        let Some(mode) = self.social_mode else {
+            return;
+        };
+        let muted = self.social_muted;
+        match mode {
+            social::SocialMode::Emote => {
+                if let Some(animated) = self.animated.as_mut() {
+                    animated.play_emote(slot, muted);
+                }
+            }
+            social::SocialMode::Ping => {
+                let pos = self
+                    .animated
+                    .as_ref()
+                    .map_or(Vec3::ZERO, |animated| animated.player_pos());
+                if let Some(animated) = self.animated.as_mut() {
+                    animated.play_ping(slot, pos, muted);
+                }
+            }
+        }
+        self.social_mode = None;
+    }
+
     fn play_ui_sound(&mut self, name: &str) {
         let Some(spec) = self.ui_sounds.get(name).copied() else {
             return;
@@ -4320,6 +4436,20 @@ impl App {
         };
         let scale = placed.scale as i32;
         let mouse = (self.mouse_pos.0 as i32, self.mouse_pos.1 as i32);
+
+        if self.social_mode.is_some() {
+            let entry_w = 132 * scale;
+            let wheel_w = entry_w + 2 * scale;
+            let wheel_h = 4 * (22 * scale + 4 * scale) + 26 * scale;
+            let wheel_x = (window.0 as i32 - wheel_w) / 2;
+            let wheel_y = (window.1 as i32 * 62 / 100 - wheel_h / 2).max(scale);
+            let area = rift_ui::draw::Rect::new(wheel_x, wheel_y, wheel_w, wheel_h);
+            if let Some(slot) = rift_ui::hud::wheel::choice_at(area, scale as u32, mouse) {
+                self.social_selected = slot;
+                self.fire_social(slot);
+                return true;
+            }
+        }
 
         // The results screen owns every click after the nexus falls.
         if self
@@ -4960,6 +5090,7 @@ fn draw_ui_overlay(
     mouse: (i32, i32),
     selected: Option<usize>,
     scoreboard: bool,
+    wheel: Option<rift_ui::hud::state::WheelState>,
 ) -> Option<rift_ui::hud::Layout> {
     let theme = theme?;
     let mut placed_out = None;
@@ -4968,6 +5099,7 @@ fn draw_ui_overlay(
         if live {
             state.tooltip = None;
             state.target = None;
+            state.wheel = wheel;
             if let Some(player) = player {
                 state.score = crate::ui_live::score(player);
                 state.ability = crate::ui_live::ability(player);

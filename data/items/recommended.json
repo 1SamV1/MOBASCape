@@ -36,6 +36,11 @@
     "dragon_platelegs", "dragon_warhammer", "guardian_boots", "bandos_chestplate",
     "ring_of_stone", "amulet_of_torture", "elysian_spirit_shield", "infernal_cape"
   ],
+  "VARDORVIS": [
+    "bronze_sword", "leather_boots", "amulet_of_accuracy", "warrior_ring",
+    "rune_sword", "dragon_scimitar", "abyssal_whip", "amulet_of_torture",
+    "primordial_boots", "bandos_chestplate", "abyssal_tentacle", "infernal_cape"
+  ],
   "AHRIM": [
     "staff_of_air", "leather_boots", "mystic_boots", "mystic_robe_top",
     "tome_of_fire", "seers_ring", "infinity_boots", "ancient_staff",

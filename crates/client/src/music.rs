@@ -564,6 +564,9 @@ pub struct MusicConfig {
     pub defeat: TrackPick,
     #[serde(default = "default_jingles")]
     pub jingles: BTreeMap<String, TrackPick>,
+    /// Match-bed alternatives keyed by the map's stable biome id.
+    #[serde(default)]
+    pub biomes: BTreeMap<String, TrackPick>,
 }
 
 fn default_menu() -> TrackPick {
@@ -651,6 +654,7 @@ impl Default for MusicConfig {
             victory: default_victory(),
             defeat: default_defeat(),
             jingles: default_jingles(),
+            biomes: BTreeMap::new(),
         }
     }
 }
@@ -681,6 +685,11 @@ impl MusicConfig {
 
     pub fn jingle(&self, name: &str) -> Option<&TrackPick> {
         self.jingles.get(name).filter(|pick| pick.track > 0)
+    }
+
+    /// Bed override for a biome id; falls back to the match track.
+    pub fn biome(&self, key: &str) -> Option<&TrackPick> {
+        self.biomes.get(key).filter(|pick| pick.track > 0)
     }
 }
 
@@ -770,6 +779,9 @@ mod tests {
         assert_eq!(config.select.track, 16);
         assert!(config.jingles.contains_key("first_blood"));
         assert!(config.jingles.contains_key("shutdown"));
+        assert!(config.biomes.contains_key("dire_dark_magic"));
+        assert!(config.biomes.contains_key("radiant_gnome_stronghold"));
+        assert!(config.jingles.contains_key("ping_attack"));
     }
 
     #[test]

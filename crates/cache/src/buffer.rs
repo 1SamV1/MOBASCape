@@ -86,6 +86,11 @@ impl<'a> Buffer<'a> {
         Ok(self.read_u32()? as i32)
     }
 
+    /// Read a big-endian IEEE-754 float. Animaya bone matrices are floats.
+    pub fn read_f32(&mut self) -> Result<f32> {
+        Ok(f32::from_bits(self.read_u32()?))
+    }
+
     pub fn read_u64(&mut self) -> Result<u64> {
         let b = self.read_bytes(8)?;
         Ok(u64::from_be_bytes([

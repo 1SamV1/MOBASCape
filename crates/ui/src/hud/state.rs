@@ -443,6 +443,22 @@ pub struct UnitPlate {
     pub tag: Option<String>,
 }
 
+/// One slot in an expression wheel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WheelEntry {
+    pub label: String,
+    pub icon: Option<String>,
+    pub cooldown: f32,
+}
+
+/// An open emote or ping wheel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WheelState {
+    pub title: String,
+    pub entries: Vec<WheelEntry>,
+    pub selected: usize,
+}
+
 /// Everything the interface shows, as plain data. The component slices are
 /// kept together here so the client has one thing to fill, not a dozen.
 #[derive(Debug, Clone, PartialEq)]
@@ -471,6 +487,8 @@ pub struct HudState {
     pub scoreboard: Option<ScoreboardState>,
     /// Shown when the nexus has fallen.
     pub result: Option<MatchResultState>,
+    /// Shown while the emote or ping wheel is open.
+    pub wheel: Option<WheelState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
