@@ -567,6 +567,10 @@ pub struct MusicConfig {
     /// Match-bed alternatives keyed by the map's stable biome id.
     #[serde(default)]
     pub biomes: BTreeMap<String, TrackPick>,
+    /// Champion id to jingle name, played when a hero is highlighted or
+    /// locked in. Cache ids stay in the data file.
+    #[serde(default)]
+    pub champion_stings: BTreeMap<String, String>,
 }
 
 fn default_menu() -> TrackPick {
@@ -655,6 +659,7 @@ impl Default for MusicConfig {
             defeat: default_defeat(),
             jingles: default_jingles(),
             biomes: BTreeMap::new(),
+            champion_stings: BTreeMap::new(),
         }
     }
 }
@@ -690,6 +695,11 @@ impl MusicConfig {
     /// Bed override for a biome id; falls back to the match track.
     pub fn biome(&self, key: &str) -> Option<&TrackPick> {
         self.biomes.get(key).filter(|pick| pick.track > 0)
+    }
+
+    /// Jingle name for a champion's hero-select identity sting.
+    pub fn champion_sting(&self, id: &str) -> Option<&str> {
+        self.champion_stings.get(id).map(String::as_str)
     }
 }
 
@@ -782,6 +792,12 @@ mod tests {
         assert!(config.biomes.contains_key("dire_dark_magic"));
         assert!(config.biomes.contains_key("radiant_gnome_stronghold"));
         assert!(config.jingles.contains_key("ping_attack"));
+        assert_eq!(
+            config.champion_stings.get("zulrah").map(String::as_str),
+            Some("pick_zulrah")
+        );
+        assert!(config.jingles.contains_key("wave_clear"));
+        assert!(config.jingles.contains_key("assist"));
     }
 
     #[test]

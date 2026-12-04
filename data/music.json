@@ -17,6 +17,11 @@
     "radiant_gnome_stronghold": { "index": 6, "track": 33, "name": "Gnome Village" },
     "jungle_crab_cove": { "index": 6, "track": 114, "name": "Jungly 1" }
   },
+  "champion_stings": {
+    "zulrah": "pick_zulrah",
+    "skotizo": "pick_skotizo",
+    "vardorvis": "pick_vardorvis"
+  },
   "jingles": {
     "first_blood": { "index": 11, "track": 9, "name": "First Blood" },
     "kill_streak": { "index": 11, "track": 3, "name": "Kill Streak" },
@@ -28,6 +33,13 @@
     "ping_omw": { "index": 11, "track": 30, "name": "Ping On My Way" },
     "rune": { "index": 11, "track": 34, "name": "Rune" },
     "camp": { "index": 11, "track": 35, "name": "Camp" },
-    "aegis": { "index": 11, "track": 41, "name": "Aegis" }
+    "aegis": { "index": 11, "track": 41, "name": "Aegis" },
+    "pick_zulrah": { "index": 11, "track": 16, "name": "Coil Sting" },
+    "pick_skotizo": { "index": 11, "track": 18, "name": "Dark Sting" },
+    "pick_vardorvis": { "index": 11, "track": 17, "name": "Blood Sting" },
+    "lock_in": { "index": 11, "track": 7, "name": "Lock In" },
+    "wave_clear": { "index": 11, "track": 44, "name": "Wave Cleared" },
+    "cs_milestone": { "index": 11, "track": 46, "name": "Creep Score" },
+    "assist": { "index": 11, "track": 69, "name": "Assist" }
   }
 }

@@ -193,6 +193,10 @@ cargo run -p rift-client -- --demo-kit --timescale 4
 # Play a different champion
 cargo run -p rift-client -- --champion jad
 
+# Zulrah: three-form venom mage; Skotizo: shadow assassin
+cargo run -p rift-client -- --champion zulrah --demo-kit --timescale 4
+cargo run -p rift-client -- --champion skotizo --demo-kit --timescale 4
+
 # Blowpipe Ranger: ranged ADC with venom, kiting and a piercing execute
 cargo run -p rift-client -- --champion ranger
 cargo run -p rift-client -- --champion kree

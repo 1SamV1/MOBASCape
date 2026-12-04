@@ -40,5 +40,7 @@
   "ping_attack": { "id": 3924, "volume": 0.5, "speed": 1.4 },
   "ping_defend": { "id": 3925, "volume": 0.5, "speed": 1.0 },
   "ping_help": { "id": 2266, "volume": 0.55, "speed": 1.2 },
-  "ping_omw": { "id": 3928, "volume": 0.5, "speed": 1.1 }
+  "ping_omw": { "id": 3928, "volume": 0.5, "speed": 1.1 },
+  "jungle_bird": { "id": 2266, "volume": 0.12, "speed": 1.6 },
+  "river_water": { "id": 2670, "volume": 0.1, "speed": 0.6 }
 }

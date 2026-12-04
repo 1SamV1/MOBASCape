@@ -377,6 +377,19 @@ impl Audio {
         self.music_volume = 0.0;
     }
 
+    /// Play a champion's hero-select identity sting, if the data file maps
+    /// that champion to a cache jingle.
+    pub fn play_champion_sting(&mut self, cache: &rift_cache::Cache, champion_id: &str) {
+        let Some(name) = self
+            .music_config
+            .champion_sting(champion_id)
+            .map(str::to_string)
+        else {
+            return;
+        };
+        self.play_jingle(cache, &name);
+    }
+
     /// Play a short cache fanfare over the music (first blood, kill streak,
     /// a structure falling). Missing jingle names are silent.
     pub fn play_jingle(&mut self, cache: &rift_cache::Cache, name: &str) {

@@ -1076,10 +1076,18 @@ impl Hud {
         };
         let (dx, dy, dw, dh) = detail;
         let (sx, sy, sw, sh) = hero_select::spotlight_rect(width, height);
-        let tags = [
+        let mut tags = vec![
             sentence_case(&champion.class),
             sentence_case(&champion.role),
         ];
+        if let Some(identity) = hero_select::identity_line(&champion.id) {
+            let theme = identity
+                .split("  -  ")
+                .next()
+                .unwrap_or(identity)
+                .trim_start_matches("THEME: ");
+            tags.push(sentence_case(theme));
+        }
         let tag_ws: Vec<f32> = tags
             .iter()
             .map(|tag| self.text_width_named("p11", tag, 1.0) + 16.0)
@@ -1538,6 +1546,20 @@ impl Hud {
         for line in tagline {
             self.text_named_raw("p12", width, height, x, y, 1.0, line, [70, 52, 30], 1.0);
             y += 17.0;
+        }
+        if let Some(identity) = hero_select::identity_line(&champion.id) {
+            self.text_named_raw(
+                "p11",
+                width,
+                height,
+                x,
+                y,
+                1.0,
+                identity,
+                [150, 96, 24],
+                1.0,
+            );
+            y += 15.0;
         }
         y += 8.0;
         if let Some(weapon) = champion.weapon.as_deref().filter(|_| wields) {

@@ -1,0 +1,252 @@
+{
+  "name": "Skotizo",
+  "role": "DARK ASSASSIN",
+  "class": "MELEE",
+  "tagline": "A shadow with an appetite. Ask the dark to cover your exit.",
+  "model": 31653,
+  "attachments": [],
+  "idle": 4675,
+  "walk": 4674,
+  "attack_anim": 4676,
+  "attack_hit": 0.45,
+  "cast_anim": 4676,
+  "scale": 0.55,
+  "health": 580,
+  "mana": 200,
+  "damage": 16,
+  "armor": 22,
+  "attack_range": 300,
+  "attack_interval": 1.0,
+  "speed": 445,
+  "ranged_auto": false,
+  "weight": 45,
+  "abilities": [
+    {
+      "key": "Q",
+      "name": "SHADOW SLASH",
+      "description": "Rakes a dark arc around itself, slowing everything it cuts.",
+      "ranks": [
+        { "damage": 50, "range": 0, "cooldown": 6 },
+        { "damage": 68, "range": 0, "cooldown": 5.5 },
+        { "damage": 86, "range": 0, "cooldown": 5 },
+        { "damage": 104, "range": 0, "cooldown": 4.5 }
+      ]
+    },
+    {
+      "key": "W",
+      "name": "DARK VEIL",
+      "description": "Wraps itself in shadow, gaining a shield and cutting incoming damage.",
+      "damage_label": "Shield",
+      "ranks": [
+        { "damage": 120, "range": 0, "cooldown": 12 },
+        { "damage": 155, "range": 0, "cooldown": 11.5 },
+        { "damage": 190, "range": 0, "cooldown": 11 },
+        { "damage": 225, "range": 0, "cooldown": 10.5 }
+      ]
+    },
+    {
+      "key": "E",
+      "name": "UMBRAL STEP",
+      "description": "Vanishes and reappears at the cursor, cutting what it passes.",
+      "ranks": [
+        { "damage": 40, "range": 480, "cooldown": 8 },
+        { "damage": 55, "range": 510, "cooldown": 7.5 },
+        { "damage": 70, "range": 540, "cooldown": 7 },
+        { "damage": 85, "range": 570, "cooldown": 6.5 }
+      ]
+    },
+    {
+      "key": "R",
+      "name": "NIGHTFALL",
+      "description": "Darkness detonates after a delay, stunning and bleeding everything caught.",
+      "ranks": [
+        { "damage": 100, "range": 800, "cooldown": 60 },
+        { "damage": 145, "range": 850, "cooldown": 55 },
+        { "damage": 190, "range": 900, "cooldown": 50 }
+      ]
+    }
+  ],
+  "ability_icons": [311, 38, 61, 35],
+  "kit": {
+    "passive_name": "Umbral Cloak",
+    "passive": {
+      "type": "on_hit",
+      "statuses": [{ "type": "slow", "pct": 0.12, "duration": 1.0 }]
+    },
+    "abilities": [
+      {
+        "cost": 25,
+        "cooldown": 6,
+        "color": [110, 70, 200],
+        "actions": [
+          {
+            "type": "area",
+            "at": "caster",
+            "radius": 260,
+            "damage": 50,
+            "on_hit": [{ "type": "slow", "pct": 0.25, "duration": 1.5 }],
+            "gfx": {
+              "cast": 344,
+              "land": 342,
+              "hit": 344,
+              "sounds": {
+                "land": { "id": 2687, "volume": 0.6, "speed": 0.85 }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "cost": 35,
+        "cooldown": 12,
+        "color": [140, 100, 220],
+        "actions": [
+          {
+            "type": "buff",
+            "shield": 120,
+            "duration": 3.5,
+            "damage_reduction": 0.25,
+            "gfx": {
+              "cast": 343,
+              "hold": 342,
+              "sounds": {
+                "cast": { "id": 2690, "volume": 0.55, "speed": 0.9 }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "cost": 20,
+        "cooldown": 8,
+        "color": [130, 80, 230],
+        "actions": [
+          {
+            "type": "dash",
+            "distance": 480,
+            "speed": 2100,
+            "to_cursor": true,
+            "untargetable": true,
+            "damage": 40,
+            "gfx": {
+              "cast": 344,
+              "hit": 342,
+              "sounds": {
+                "cast": { "id": 1930, "volume": 0.5, "speed": 1.4 }
+              }
+            }
+          }
+        ],
+        "mastery": [
+          {
+            "type": "dash",
+            "distance": 570,
+            "speed": 2200,
+            "to_cursor": true,
+            "untargetable": true,
+            "damage": 85,
+            "on_hit": [{ "type": "slow", "pct": 0.25, "duration": 1.5 }],
+            "gfx": {
+              "cast": 344,
+              "hit": 342,
+              "sounds": {
+                "cast": { "id": 1930, "volume": 0.5, "speed": 1.4 }
+              }
+            }
+          }
+        ],
+        "mastery_cooldown": 0.4
+      },
+      {
+        "cost": 100,
+        "cooldown": 60,
+        "color": [90, 40, 180],
+        "actions": [
+          {
+            "type": "area",
+            "at": "point",
+            "radius": 340,
+            "range": 800,
+            "delay": 0.4,
+            "damage": 100,
+            "on_hit": [
+              { "type": "stun", "duration": 0.8 },
+              { "type": "bleed", "damage": 8, "duration": 4 }
+            ],
+            "gfx": {
+              "cast": 344,
+              "land": 559,
+              "hit": 342,
+              "sounds": {
+                "cast": { "id": 200, "volume": 0.6, "speed": 0.8 },
+                "land": { "id": 10665, "volume": 0.6, "speed": 0.85 }
+              }
+            }
+          }
+        ],
+        "mastery": [
+          {
+            "type": "area",
+            "at": "point",
+            "radius": 340,
+            "range": 800,
+            "delay": 0.4,
+            "damage": 100,
+            "on_hit": [
+              { "type": "stun", "duration": 0.8 },
+              { "type": "bleed", "damage": 8, "duration": 4 }
+            ],
+            "gfx": {
+              "cast": 344,
+              "land": 559,
+              "hit": 342,
+              "sounds": {
+                "cast": { "id": 200, "volume": 0.6, "speed": 0.8 },
+                "land": { "id": 10665, "volume": 0.6, "speed": 0.85 }
+              }
+            }
+          },
+          {
+            "type": "zone",
+            "at": "point",
+            "radius": 180,
+            "range": 800,
+            "duration": 4,
+            "tick": 0.75,
+            "damage": 12,
+            "on_tick": [{ "type": "slow", "pct": 0.2, "duration": 1.0 }],
+            "gfx": {
+              "land": 343,
+              "hit": 342
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "sounds": {
+    "kit_area": { "id": 2687, "volume": 0.55 },
+    "kit_dash": { "id": 1930, "volume": 0.45, "speed": 1.4 },
+    "kit_buff": { "id": 2690, "volume": 0.5 },
+    "kit_shatter": { "id": 10665, "volume": 0.55 }
+  },
+  "talents": [
+    [
+      { "name": "Demonic Hide", "type": "health", "amount": 175 },
+      { "name": "Heavy Claws", "type": "damage", "amount": 14 }
+    ],
+    [
+      { "name": "Wide Arc", "type": "slot_range", "slot": 0, "pct": 0.2 },
+      { "name": "Deep Veil", "type": "slot_damage", "slot": 1, "pct": 0.25 }
+    ],
+    [
+      { "name": "Shadow Armor", "type": "armor", "amount": 8 },
+      { "name": "Fleet Step", "type": "slot_cooldown", "slot": 2, "pct": 0.25 }
+    ],
+    [
+      { "name": "Endless Night", "type": "slot_damage", "slot": 3, "pct": 0.3 },
+      { "name": "Hunter's Instinct", "type": "cooldown", "pct": 0.15 }
+    ]
+  ],
+  "source_npc": 7286
+}

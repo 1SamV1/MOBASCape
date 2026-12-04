@@ -3937,6 +3937,9 @@ impl App {
             return;
         };
         if self.spotlight.showing() != Some(champion.id.as_str()) {
+            // Highlight change: a short cache jingle gives each hero an
+            // audible identity without shipping any audio file.
+            self.audio.play_champion_sting(&self.cache, &champion.id);
             let weapon = champion
                 .weapon
                 .as_deref()
@@ -4009,6 +4012,7 @@ impl App {
             return;
         };
         tracing::info!("hero select: locked in {} ({})", champion.name, champion.id);
+        self.audio.play_jingle(&self.cache, "lock_in");
         self.hero_select.lock_in();
         let (blue, red) = self.hero_select.lineups();
         let names = |team: &[usize]| {

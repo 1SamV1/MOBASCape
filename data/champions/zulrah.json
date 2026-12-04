@@ -1,0 +1,469 @@
+{
+  "name": "Zulrah",
+  "role": "SHIFTING VENOM MAGE",
+  "class": "MAGIC",
+  "tagline": "Three forms, one serpent. The swamp answers when it sheds.",
+  "model": 14408,
+  "attachments": [],
+  "idle": 5070,
+  "walk": 5070,
+  "attack_anim": 5071,
+  "attack_hit": 0.5,
+  "cast_anim": 5071,
+  "scale": 0.7,
+  "health": 520,
+  "mana": 320,
+  "damage": 6,
+  "armor": 12,
+  "attack_range": 620,
+  "attack_interval": 1.1,
+  "speed": 410,
+  "ranged_auto": true,
+  "ranged": 40,
+  "weight": 40,
+  "projectile": "trident",
+  "abilities": [
+    {
+      "key": "Q",
+      "name": "VENOM SPIKE",
+      "description": "Hurls a toxic barb that poisons the target.",
+      "ranks": [
+        {
+          "damage": 110,
+          "range": 850,
+          "cooldown": 7
+        },
+        {
+          "damage": 140,
+          "range": 875,
+          "cooldown": 6.5
+        },
+        {
+          "damage": 170,
+          "range": 900,
+          "cooldown": 6
+        },
+        {
+          "damage": 200,
+          "range": 925,
+          "cooldown": 5.5
+        }
+      ]
+    },
+    {
+      "key": "W",
+      "name": "TOXIC CLOUD",
+      "description": "Leaves a cloud that ticks poison into anyone standing in it.",
+      "ranks": [
+        {
+          "damage": 30,
+          "range": 850,
+          "cooldown": 10
+        },
+        {
+          "damage": 42,
+          "range": 875,
+          "cooldown": 9.5
+        },
+        {
+          "damage": 54,
+          "range": 900,
+          "cooldown": 9
+        },
+        {
+          "damage": 66,
+          "range": 925,
+          "cooldown": 8.5
+        }
+      ]
+    },
+    {
+      "key": "E",
+      "name": "SERPENT DASH",
+      "description": "Slides to the cursor, slowing everything the body crosses.",
+      "ranks": [
+        {
+          "damage": 60,
+          "range": 420,
+          "cooldown": 9
+        },
+        {
+          "damage": 80,
+          "range": 450,
+          "cooldown": 8.5
+        },
+        {
+          "damage": 100,
+          "range": 480,
+          "cooldown": 8
+        },
+        {
+          "damage": 120,
+          "range": 510,
+          "cooldown": 7.5
+        }
+      ]
+    },
+    {
+      "key": "R",
+      "name": "COIL SHIFT",
+      "description": "Sheds into a form for 12 seconds, cycling a different boon each cast.",
+      "damage_label": "Heal",
+      "ranks": [
+        {
+          "damage": 60,
+          "range": 0,
+          "cooldown": 45
+        },
+        {
+          "damage": 90,
+          "range": 0,
+          "cooldown": 40
+        },
+        {
+          "damage": 120,
+          "range": 0,
+          "cooldown": 35
+        }
+      ]
+    }
+  ],
+  "ability_icons": [
+    225,
+    226,
+    227,
+    310
+  ],
+  "kit": {
+    "passive_name": "Venomous Scales",
+    "passive": {
+      "type": "on_hit",
+      "statuses": [
+        {
+          "type": "venom",
+          "damage": 4,
+          "duration": 3
+        }
+      ]
+    },
+    "abilities": [
+      {
+        "cost": 30,
+        "cooldown": 7,
+        "color": [
+          90,
+          220,
+          120
+        ],
+        "actions": [
+          {
+            "type": "projectile",
+            "visual": "trident",
+            "speed": 1250,
+            "range": 850,
+            "damage": 110,
+            "width": 80,
+            "on_hit": [
+              {
+                "type": "venom",
+                "damage": 6,
+                "duration": 4
+              }
+            ],
+            "gfx": {
+              "cast": 550,
+              "hit": 551,
+              "sounds": {
+                "cast": {
+                  "id": 1930,
+                  "volume": 0.5,
+                  "speed": 1.3
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "cost": 40,
+        "cooldown": 10,
+        "color": [
+          70,
+          200,
+          90
+        ],
+        "actions": [
+          {
+            "type": "zone",
+            "at": "point",
+            "radius": 200,
+            "range": 850,
+            "duration": 4,
+            "tick": 0.7,
+            "damage": 30,
+            "on_tick": [
+              {
+                "type": "venom",
+                "damage": 5,
+                "duration": 3
+              }
+            ],
+            "gfx": {
+              "land": 552,
+              "hit": 552,
+              "sounds": {
+                "cast": {
+                  "id": 2670,
+                  "volume": 0.5,
+                  "speed": 0.9
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "cost": 25,
+        "cooldown": 9,
+        "color": [
+          120,
+          240,
+          150
+        ],
+        "actions": [
+          {
+            "type": "dash",
+            "distance": 420,
+            "speed": 1900,
+            "to_cursor": true,
+            "damage": 60,
+            "on_hit": [
+              {
+                "type": "slow",
+                "pct": 0.3,
+                "duration": 1.5
+              }
+            ],
+            "gfx": {
+              "cast": 178,
+              "hit": 177,
+              "sounds": {
+                "cast": {
+                  "id": 2667,
+                  "volume": 0.5,
+                  "speed": 1.2
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "cost": 100,
+        "cooldown": 45,
+        "color": [
+          80,
+          230,
+          130
+        ],
+        "actions": [
+          {
+            "type": "transform",
+            "npc": 2042,
+            "duration": 12,
+            "heal": 60,
+            "cycle": [
+              {
+                "npc": 2042,
+                "scale": 0.7,
+                "damage": 0.25,
+                "bonus_health": 120,
+                "on_hit": [
+                  {
+                    "type": "venom",
+                    "damage": 4,
+                    "duration": 3
+                  }
+                ]
+              },
+              {
+                "npc": 2043,
+                "scale": 0.7,
+                "damage": 0.15,
+                "move_speed": 0.15,
+                "on_hit": [
+                  {
+                    "type": "venom",
+                    "damage": 6,
+                    "duration": 4
+                  }
+                ]
+              },
+              {
+                "npc": 2044,
+                "scale": 0.7,
+                "damage": 0.3,
+                "range": 130,
+                "on_hit": [
+                  {
+                    "type": "slow",
+                    "pct": 0.2,
+                    "duration": 1.5
+                  }
+                ]
+              }
+            ],
+            "gfx": {
+              "cast": 744,
+              "hit": 552,
+              "sounds": {
+                "cast": {
+                  "id": 200,
+                  "volume": 0.6,
+                  "speed": 1.1
+                }
+              }
+            }
+          }
+        ],
+        "mastery": [
+          {
+            "type": "transform",
+            "npc": 2042,
+            "duration": 14,
+            "heal": 120,
+            "cycle": [
+              {
+                "npc": 2042,
+                "scale": 0.7,
+                "damage": 0.3,
+                "bonus_health": 180,
+                "on_hit": [
+                  {
+                    "type": "venom",
+                    "damage": 5,
+                    "duration": 3
+                  }
+                ]
+              },
+              {
+                "npc": 2043,
+                "scale": 0.7,
+                "damage": 0.2,
+                "move_speed": 0.2,
+                "on_hit": [
+                  {
+                    "type": "venom",
+                    "damage": 8,
+                    "duration": 4
+                  }
+                ]
+              },
+              {
+                "npc": 2044,
+                "scale": 0.7,
+                "damage": 0.35,
+                "range": 170,
+                "on_hit": [
+                  {
+                    "type": "slow",
+                    "pct": 0.25,
+                    "duration": 1.5
+                  }
+                ]
+              }
+            ],
+            "gfx": {
+              "cast": 744,
+              "hit": 552,
+              "sounds": {
+                "cast": {
+                  "id": 200,
+                  "volume": 0.6,
+                  "speed": 1.1
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "sounds": {
+    "kit_projectile": {
+      "id": 1930,
+      "volume": 0.45,
+      "speed": 1.3
+    },
+    "kit_zone": {
+      "id": 2670,
+      "volume": 0.45,
+      "speed": 0.9
+    },
+    "kit_dash": {
+      "id": 2667,
+      "volume": 0.45,
+      "speed": 1.2
+    },
+    "kit_transform": {
+      "id": 200,
+      "volume": 0.5,
+      "speed": 1.1
+    }
+  },
+  "talents": [
+    [
+      {
+        "name": "Thick Scales",
+        "type": "health",
+        "amount": 150
+      },
+      {
+        "name": "Serpent Lore",
+        "type": "ability_power",
+        "amount": 15
+      }
+    ],
+    [
+      {
+        "name": "Long Fang",
+        "type": "slot_range",
+        "slot": 0,
+        "pct": 0.2
+      },
+      {
+        "name": "Toxic Cloud",
+        "type": "slot_damage",
+        "slot": 1,
+        "pct": 0.25
+      }
+    ],
+    [
+      {
+        "name": "Slippery Body",
+        "type": "armor",
+        "amount": 7
+      },
+      {
+        "name": "Quick Shed",
+        "type": "slot_cooldown",
+        "slot": 3,
+        "pct": 0.25
+      }
+    ],
+    [
+      {
+        "name": "Venom Master",
+        "type": "slot_damage",
+        "slot": 0,
+        "pct": 0.3
+      },
+      {
+        "name": "Coiled Fury",
+        "type": "cooldown",
+        "pct": 0.15
+      }
+    ]
+  ],
+  "source_npc": 2042
+}

@@ -1031,6 +1031,9 @@ pub struct AnimatedScene {
     /// Remaining spam cooldowns, in seconds.
     emote_cd: f32,
     ping_cd: f32,
+    /// Rate limits for the quiet jungle/river ambience layers.
+    bird_cd: f32,
+    water_cd: f32,
     rng_state: u32,
     pub effects: Vec<Effect>,
     /// Billboard sparks emitted by abilities, impacts and deaths.
@@ -1068,6 +1071,8 @@ pub struct AnimatedScene {
     /// trigger more procs.
     gear_depth: u32,
     pub wave_timer: f32,
+    /// Enemy minions counted at the last wave spawn, for the clear banner.
+    wave_watch: u32,
     /// Monotonic wave counter used to stagger formation jitter deterministically.
     pub wave_serial: u32,
     /// Team scoreboard counters.
@@ -1674,6 +1679,8 @@ impl AnimatedScene {
             emote_clips,
             emote_cd: 0.0,
             ping_cd: 0.0,
+            bird_cd: 3.0,
+            water_cd: 6.0,
             rng_state: 0x9E37_79B9,
             effects: Vec::new(),
             particles: Vec::new(),
@@ -1692,6 +1699,7 @@ impl AnimatedScene {
             basic_hit: false,
             gear_depth: 0,
             wave_timer: 0.0,
+            wave_watch: 0,
             wave_serial: 0,
             kills: [0, 0],
             deaths: [0, 0],
@@ -3673,6 +3681,26 @@ impl AnimatedScene {
         Ok(index)
     }
 
+    /// Living enemy minions; used for the wave-clear banner.
+    fn enemy_minion_count(&self) -> u32 {
+        self.units
+            .iter()
+            .filter(|unit| unit.health > 0.0 && unit.kind.is_minion() && unit.team == 1)
+            .count() as u32
+    }
+
+    /// Centre-screen reward banner with a matching cache fanfare. Pinned
+    /// story announcements (a death or the results) keep the screen.
+    fn announce_reward(&mut self, text: String, jingle: &'static str, seconds: f32) {
+        if self.announcement_pinned {
+            return;
+        }
+        self.announcement = Some((text, seconds));
+        if !self.jingle_cues.contains(&jingle) {
+            self.jingle_cues.push(jingle);
+        }
+    }
+
     /// OSRS overhead chat over a unit ("Taste vengeance!").
     pub fn say(&mut self, unit: usize, text: &str) {
         let Some(speaker) = self.units.get(unit) else {
@@ -4159,6 +4187,28 @@ impl AnimatedScene {
         self.hud_time += dt;
         self.emote_cd = (self.emote_cd - dt).max(0.0);
         self.ping_cd = (self.ping_cd - dt).max(0.0);
+        self.bird_cd -= dt;
+        self.water_cd -= dt;
+        if self.bird_cd <= 0.0 || self.water_cd <= 0.0 {
+            let jungle = matches!(
+                self.current_biome_id(),
+                Some("jungle_crab_cove" | "radiant_elven_lands" | "dire_vampire")
+            );
+            if jungle {
+                let pos = self.player_pos();
+                if self.bird_cd <= 0.0 {
+                    self.play_sound("jungle_bird", pos);
+                    self.bird_cd = 7.0;
+                }
+                if self.water_cd <= 0.0 {
+                    self.play_sound("river_water", pos);
+                    self.water_cd = 11.0;
+                }
+            } else {
+                self.bird_cd = self.bird_cd.max(2.0);
+                self.water_cd = self.water_cd.max(2.0);
+            }
+        }
         // Floating numbers drift up and fade, announcements and the kill feed
         // time out, and the minimap ping decays.
         let units = &self.units;
@@ -4341,6 +4391,10 @@ impl AnimatedScene {
         }
 
         if self.match_over.is_none() {
+            let enemy_minions = self.enemy_minion_count();
+            if self.wave_watch > 0 && enemy_minions == 0 {
+                self.announce_reward("WAVE CLEARED".to_string(), "wave_clear", 2.5);
+            }
             self.wave_timer -= dt;
             if self.wave_timer <= 0.0 {
                 for lane_index in 0..self.lanes.len() {
@@ -4349,6 +4403,7 @@ impl AnimatedScene {
                 }
                 self.wave_timer = self.wave_interval;
             }
+            self.wave_watch = self.enemy_minion_count();
         }
 
         for buffs in &mut self.team_buffs {
@@ -5977,6 +6032,12 @@ impl AnimatedScene {
             && let Some(hero) = hero_killer
         {
             self.score.minion_last_hit(hero);
+            if hero == self.player_index {
+                let cs = self.score.get(hero).cs;
+                if cs > 0 && cs % 10 == 0 {
+                    self.announce_reward(format!("{cs} CREEP SCORE"), "cs_milestone", 2.0);
+                }
+            }
         }
         // Team kills and deaths count heroes only, as the score strip and
         // the scoreboard read them (they once counted every minion too).
@@ -6155,6 +6216,7 @@ impl AnimatedScene {
                     self.units[victim].pos + Vec3::Y * (self.units[victim].bar_height + 300.0);
                 self.gold_pop(pos, share);
                 self.kill_feed.push((format!("ASSIST +{share}"), 5.0));
+                self.announce_reward(format!("ASSIST +{share} GOLD"), "assist", 2.5);
             }
         }
         tracing::info!(

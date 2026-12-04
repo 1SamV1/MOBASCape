@@ -9,6 +9,26 @@ game an audio identity without shipping a single asset.
 Every asset named here is read from the pinned OSRS cache at runtime. No cache
 bytes, images, models, sounds or music are committed.
 
+## The 2026-12-04 pass: champions, clarity and audio identity
+
+Follow-up approved by the user after a design review: immediate feedback is
+the strongest lever on perceived competence, silhouette clarity beats
+spectacle, and adaptive audio should keep critical cues audible. The two new
+heroes use cache-only assets; the clarity/audio layers touch every match.
+
+| Area | Change | Where |
+|---|---|---|
+| Champions | Zulrah (three cache forms, venom/zone/dash/shift) and Skotizo (shadow assassin) | `data/champions/zulrah.json`, `data/champions/skotizo.json` |
+| Feedback | Wave-cleared, creep-score and assist banners with cache fanfares and cache icon roles | `animated.rs`, `announcements.rs`, `data/music.json`, `data/ui/theme.json` |
+| Audio identity | Per-champion hero-select stings and a lock-in fanfare | `music.rs`, `audio.rs`, `main.rs`, `data/music.json` |
+| Ambience | Rate-limited jungle bird and river water cues from cache index 4 | `animated.rs`, `data/sounds.json` |
+| Clarity | Transform actions now play their authored cache graphics/sound | `animated/kit_runtime.rs` |
+
+Zulrah's "Coil Shift" cycles the three cache NPC models (2042/2043/2044) and
+uses the verified green spotanims 177/178/550-552; Skotizo reads as shadow
+through the verified Tele Block purples 342-345 and 559. Both were checked in
+engine and tuned until `--balance-report` showed no flags.
+
 ## The 2026-12-04 pass: the jungle crab cove
 
 The user asked for the Varlamore rainforest neighbours of the Gemstone Crab to

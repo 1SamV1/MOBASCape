@@ -2330,7 +2330,7 @@ impl AnimatedScene {
                 armor,
                 bonus_health,
                 cycle,
-                gfx: _,
+                gfx,
             } => {
                 let form = if cycle.is_empty() {
                     kit::FormStep {
@@ -2356,6 +2356,15 @@ impl AnimatedScene {
                 self.kit_transform(pi, &form, *duration);
                 let player = &mut self.units[pi];
                 player.health = (player.health + heal * ctx.mult).min(player.max_health);
+                // A shed is a visual event: play the authored cache graphics
+                // and sound from the kit's gfx block, like other actions do.
+                if let Some(id) = gfx.cast {
+                    self.gfx_on(id, pi, gfx.scale);
+                }
+                if let Some(id) = gfx.hit {
+                    self.gfx_at(id, ctx.origin, gfx.scale);
+                }
+                self.play_kit_sound(gfx.sounds.cast, ctx.origin, pi);
                 self.emit_burst(ctx.origin, ctx.color, 30, 320.0, 18.0, 0.9);
             }
             Action::Strike {

@@ -26,10 +26,33 @@ pub fn draw(theme: &Theme, list: &mut DrawList, text: &str) {
         return;
     };
 
-    let s = list.scale();
+    let s = list.scale().max(1);
     let screen = list.screen();
     let width = font.width(text) * s;
-    let x = (screen.w - width - s) / 2;
+    let icon_role = if text.starts_with("WAVE") {
+        Some("icon.banner.wave")
+    } else if text.contains("CREEP SCORE") {
+        Some("icon.banner.cs")
+    } else if text.starts_with("ASSIST") {
+        Some("icon.banner.assist")
+    } else if text.contains("DESTROYED") || text.contains("INHIBITOR") {
+        Some("icon.banner.structure")
+    } else {
+        None
+    };
+    let icon_w = icon_role
+        .filter(|role| theme.has_sprite(role))
+        .map(|role| {
+            let region = theme.sprite(role);
+            list.sprite(
+                region,
+                (screen.w - width - s) / 2 - region.w as i32 * s - 4 * s,
+                screen.h * BASELINE_PERCENT / 100 - region.h as i32 * s,
+            );
+            region.w as i32 * s + 4 * s
+        })
+        .unwrap_or(0);
+    let x = (screen.w - width - s) / 2 + icon_w;
     let baseline = screen.h * BASELINE_PERCENT / 100;
     let previous = list.set_layer(LAYER);
     outline::draw(

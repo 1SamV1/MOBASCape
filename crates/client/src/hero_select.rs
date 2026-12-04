@@ -8,6 +8,17 @@ pub const FILTERS: [&str; 4] = ["ALL", "MELEE", "RANGED", "MAGIC"];
 pub const PICK_SECONDS: f32 = 30.0;
 
 /// Roster section order: heroes are grouped by type.
+/// Short identity line shown under a hero's flavour text. The label names
+/// the cache theme/sting in `data/music.json` rather than baking any art.
+pub fn identity_line(id: &str) -> Option<&'static str> {
+    match id {
+        "zulrah" => Some("THEME: COIL  -  VENOM"),
+        "skotizo" => Some("THEME: DARKLY ALTARED  -  SHADOW"),
+        "vardorvis" => Some("THEME: BLOOD RUSH  -  BLEED"),
+        _ => None,
+    }
+}
+
 pub const CLASS_ORDER: [&str; 3] = ["MELEE", "RANGED", "MAGIC"];
 
 fn class_rank(class: &str) -> usize {
@@ -1043,6 +1054,19 @@ pub fn wrap_text(text: &str, columns: usize) -> Vec<String> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn identity_lines_name_the_cache_themes() {
+        assert_eq!(
+            super::identity_line("zulrah"),
+            Some("THEME: COIL  -  VENOM")
+        );
+        assert_eq!(
+            super::identity_line("skotizo"),
+            Some("THEME: DARKLY ALTARED  -  SHADOW")
+        );
+        assert_eq!(super::identity_line("monkey"), None);
+    }
+
     use super::*;
     use crate::champion::ChampionConfig;
 
