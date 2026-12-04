@@ -40,6 +40,7 @@
     "lock_in": { "index": 11, "track": 7, "name": "Lock In" },
     "wave_clear": { "index": 11, "track": 44, "name": "Wave Cleared" },
     "cs_milestone": { "index": 11, "track": 46, "name": "Creep Score" },
-    "assist": { "index": 11, "track": 69, "name": "Assist" }
+    "assist": { "index": 11, "track": 69, "name": "Assist" },
+    "level_up": { "index": 11, "track": 9, "name": "Mastery Level" }
   }
 }

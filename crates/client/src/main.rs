@@ -21,6 +21,7 @@ mod model_textures;
 mod motion;
 mod music;
 mod portraits;
+mod profile;
 mod renderer;
 mod scene;
 mod scroll;
@@ -294,6 +295,18 @@ struct Cli {
     /// Dev: open the ping wheel on startup, for screenshot verification.
     #[arg(long)]
     demo_social: bool,
+    /// Dev: open the career profile on the menu, for screenshots.
+    #[arg(long)]
+    demo_profile: bool,
+    /// Dev: open the Rift Codex on the menu, for screenshots.
+    #[arg(long)]
+    demo_codex: bool,
+    /// Dev: open the Rift Codex on its Items tab.
+    #[arg(long)]
+    demo_codex_items: bool,
+    /// Dev: end the match at load and play the Play of the Game camera.
+    #[arg(long)]
+    demo_potg: bool,
     /// Dev: write a PNG of the presented frame, then exit.
     #[arg(long)]
     screenshot: Option<PathBuf>,
@@ -555,6 +568,12 @@ fn main() -> Result<()> {
             for _ in 0..3 {
                 animated.score.hero_died(red[0], Some(blue[0]));
             }
+            animated.highlights.push(crate::animated::Highlight {
+                killer: animated.player_index,
+                damage: animated.score.get(animated.player_index).damage,
+                pos: animated.units[red[0]].pos,
+                time: animated.hud_time,
+            });
             animated.match_over = Some(0);
             tracing::info!("demo result: score book filled, victory panel up");
         }
@@ -802,6 +821,14 @@ fn main() -> Result<()> {
         },
         social_selected: 0,
         social_muted: false,
+        profile: profile::Profile::load(),
+        profile_open: cli.demo_profile,
+        codex_open: cli.demo_codex || cli.demo_codex_items,
+        codex_tab: usize::from(cli.demo_codex_items),
+        codex_index: 0,
+        match_settled: false,
+        potg: None,
+        demo_potg: cli.demo_potg,
         focused: false,
         follow: true,
         mouse_pos: match cli.cursor.as_deref() {
@@ -961,6 +988,15 @@ struct LiveThemeInputs {
     portrait_for: Option<String>,
 }
 
+/// The short post-match cinematic before the results panel.
+struct Potg {
+    killer: usize,
+    name: String,
+    focus: Vec3,
+    timer: f32,
+    yaw: f32,
+}
+
 struct App {
     /// Sound effect output (silent without a device or with `--mute`).
     audio: audio::Audio,
@@ -994,6 +1030,19 @@ struct App {
     social_mode: Option<social::SocialMode>,
     social_selected: usize,
     social_muted: bool,
+    /// Persistent local career profile (Rift Mastery).
+    profile: profile::Profile,
+    /// Menu overlays opened with P and C.
+    profile_open: bool,
+    codex_open: bool,
+    codex_tab: usize,
+    codex_index: usize,
+    /// Set once per match so mastery is banked exactly once.
+    match_settled: bool,
+    /// Active Play of the Game camera sequence.
+    potg: Option<Potg>,
+    /// Dev: force the end-of-match camera on load.
+    demo_potg: bool,
     focused: bool,
     follow: bool,
     mouse_pos: (f64, f64),
@@ -1319,6 +1368,9 @@ impl ApplicationHandler for App {
                     .as_ref()
                     .map(|r| (r.size.0 as f32, r.size.1 as f32))
                     .unwrap_or((1280.0, 720.0));
+                if self.profile_open || self.codex_open {
+                    return;
+                }
                 if self.menu.open {
                     if state == ElementState::Pressed
                         && let Some(index) = menu::button_at(w, h, self.mouse_pos)
@@ -1459,10 +1511,44 @@ impl ApplicationHandler for App {
                     animated.release_slot(slot, point);
                 }
 
+                if self.profile_open || self.codex_open {
+                    if event.state == ElementState::Pressed {
+                        match code {
+                            KeyCode::Escape | KeyCode::KeyP | KeyCode::KeyC => {
+                                self.profile_open = false;
+                                self.codex_open = false;
+                            }
+                            KeyCode::Tab => {
+                                self.codex_tab = (self.codex_tab + 1) % 2;
+                                self.codex_index = 0;
+                            }
+                            KeyCode::ArrowUp | KeyCode::KeyW => {
+                                self.codex_index = self.codex_index.saturating_sub(1);
+                            }
+                            KeyCode::ArrowDown | KeyCode::KeyS => {
+                                self.codex_index = self.codex_index.saturating_add(1);
+                            }
+                            _ => {}
+                        }
+                    }
+                    return;
+                }
                 if self.menu.open {
                     if event.state == ElementState::Pressed {
                         self.menu.hover = None;
                         match code {
+                            KeyCode::KeyP => {
+                                self.profile_open = true;
+                                self.codex_open = false;
+                                return;
+                            }
+                            KeyCode::KeyC => {
+                                self.codex_open = true;
+                                self.profile_open = false;
+                                self.codex_tab = 0;
+                                self.codex_index = 0;
+                                return;
+                            }
                             KeyCode::Escape => event_loop.exit(),
                             KeyCode::ArrowUp | KeyCode::KeyW => self.menu.move_focus(-1),
                             KeyCode::ArrowDown | KeyCode::KeyS => self.menu.move_focus(1),
@@ -1510,6 +1596,12 @@ impl ApplicationHandler for App {
                     return;
                 }
 
+                if self.potg.is_some() {
+                    if event.state == ElementState::Pressed {
+                        self.potg = None;
+                    }
+                    return;
+                }
                 // The results panel owns Enter/Space/Esc once a nexus falls.
                 if self
                     .animated
@@ -1855,6 +1947,73 @@ impl App {
         true
     }
 
+    /// Bank the match once and drive the Play of the Game camera beat.
+    fn tick_career(&mut self, dt: f32) {
+        if self.menu.open || self.hero_select.open {
+            return;
+        }
+        let Some(animated) = self.animated.as_ref() else {
+            return;
+        };
+        if let Some(side) = animated.match_over
+            && !self.match_settled
+        {
+            let champion = self
+                .hero_select
+                .selected_champion()
+                .map(|champion| champion.id.clone())
+                .unwrap_or_default();
+            let stats = animated.player_stats();
+            let damage = animated.player_damage();
+            let best = animated.best_highlight();
+            let award = self.profile.record_match(
+                &champion,
+                side == 0,
+                stats.kills,
+                stats.deaths,
+                stats.assists,
+                stats.cs,
+                damage,
+            );
+            self.profile.save();
+            self.match_settled = true;
+            if award.level_after > award.level_before {
+                self.audio.play_jingle(&self.cache, "level_up");
+            }
+            if let Some(highlight) = best {
+                let name = if highlight.killer == animated.player_index() {
+                    self.hero_select
+                        .selected_champion()
+                        .map(|champion| champion.name.clone())
+                        .unwrap_or_else(|| "YOUR HERO".to_string())
+                } else {
+                    "A RIVAL HERO".to_string()
+                };
+                self.potg = Some(Potg {
+                    killer: highlight.killer,
+                    name,
+                    focus: highlight.pos + Vec3::Y * 120.0,
+                    timer: 6.0,
+                    yaw: 0.0,
+                });
+            }
+        }
+        if let Some(potg) = self.potg.as_mut() {
+            potg.timer -= dt;
+            potg.yaw += dt * 0.5;
+            if let Some(unit) = self
+                .animated
+                .as_ref()
+                .and_then(|animated| animated.units.get(potg.killer))
+            {
+                potg.focus = unit.pos + Vec3::Y * 120.0;
+            }
+            if potg.timer <= 0.0 {
+                self.potg = None;
+            }
+        }
+    }
+
     fn tick(&mut self) {
         let now = Instant::now();
         let dt = self
@@ -1862,6 +2021,7 @@ impl App {
             .unwrap_or_else(|| (now - self.last_frame).as_secs_f32().min(0.1));
         self.last_frame = now;
         self.app_time += dt;
+        self.tick_career(dt);
         // Music follows the screen: menu, drafting, the match, its ending.
         let mood = if self.menu.open {
             MusicMood::Menu
@@ -2967,6 +3127,15 @@ impl App {
             renderer.set_caster_mesh(&animated.caster_vertices, &animated.caster_indices);
             renderer.set_lights(&animated.lights());
             renderer.set_time(self.app_time);
+            // Living Rift: a slow day cycle and a short rain squall every
+            // couple of minutes. The camera update recomputes the sun and
+            // shadow matrix after the light direction changes.
+            renderer.set_day_phase(self.app_time / 600.0 + 0.10);
+            let squall = (self.app_time % 120.0 < 10.0).then(|| {
+                let left = 10.0 - self.app_time % 120.0;
+                (left / 3.0).min(1.0)
+            });
+            renderer.set_weather(squall.unwrap_or(0.0), self.app_time);
             // Fog of war is a shader-side circle around the hero, so it has
             // no geometry to fight with the terrain's z levels.
             renderer.set_vision(animated.player_pos(), 2600.0);
@@ -3321,7 +3490,7 @@ impl App {
                 animated.player_scroll().2
             };
             let (scroll_cooldown, scroll_max, scroll_channel) = animated.player_scroll();
-            let player_hud = PlayerHud {
+            let mut player_hud = PlayerHud {
                 spells: animated.player_spells().map(|spell| match spell {
                     Some(spell) => crate::hud::SpellHud {
                         icon: Some(spells::icon_role(&spell.id)),
@@ -3429,6 +3598,10 @@ impl App {
                     .map(|(_, item)| item.id.clone())
                     .collect(),
             };
+            if let Some(potg) = self.potg.as_ref() {
+                player_hud.announcement =
+                    Some(format!("PLAY OF THE GAME: {}", potg.name.to_uppercase()));
+            }
             let hud_start = Instant::now();
             // The assembled interface owns the screen under --ui-live. Do
             // not build the legacy HUD, which would duplicate the same
@@ -3489,6 +3662,7 @@ impl App {
                 self.selected,
                 self.demo_scoreboard || self.held.contains(&KeyCode::Tab),
                 wheel,
+                self.potg.is_some(),
             );
             if self.ui_live {
                 self.ui_placed = placed;
@@ -3520,7 +3694,13 @@ impl App {
             } else {
                 self.heartbeat_timer = 0.0;
             }
-            if let Some(index) = self.spectator {
+            if let Some(potg) = self.potg.as_ref() {
+                renderer.camera.target = potg.focus;
+                renderer.camera.yaw = potg.yaw;
+                renderer.camera.pitch = 0.34;
+                renderer.camera.distance = 1500.0;
+                renderer.update_camera();
+            } else if let Some(index) = self.spectator {
                 if let Some(unit) = animated.units.get(index) {
                     renderer.camera.target = unit.pos + Vec3::Y * 140.0;
                     renderer.update_camera();
@@ -3733,6 +3913,8 @@ impl App {
             renderer.set_caster_mesh(&animated.caster_vertices, &animated.caster_indices);
             renderer.set_lights(&animated.lights());
             renderer.set_time(self.app_time);
+            renderer.set_day_phase(0.25);
+            renderer.set_weather(0.0, self.app_time);
             renderer.set_vision(animated.player_pos(), 2600.0);
             if animated.visibility_dirty {
                 renderer.set_vision_grid(
@@ -3787,6 +3969,8 @@ impl App {
             renderer.camera.yaw = 0.6 + self.menu.time * 0.03;
             renderer.camera.pitch = 0.80;
             renderer.camera.distance = 7400.0;
+            renderer.set_day_phase(0.25);
+            renderer.set_weather(0.0, self.app_time);
             renderer.update_camera();
             let eye = renderer.camera.eye();
             let forward = (eye - renderer.camera.target).normalize_or_zero();
@@ -3812,7 +3996,27 @@ impl App {
             animated.visibility_dirty = false;
         }
         let version = concat!("V", env!("CARGO_PKG_VERSION"));
-        self.hud.build_main_menu(w, h, &self.menu, version);
+        if self.profile_open {
+            self.hud
+                .build_profile(w, h, &self.profile, &self.hero_select.champions);
+        } else if self.codex_open {
+            let len = if self.codex_tab == 0 {
+                self.hero_select.champions.len()
+            } else {
+                self.shop.items.len()
+            };
+            self.codex_index = self.codex_index.min(len.saturating_sub(1));
+            self.hud.build_codex(
+                w,
+                h,
+                &self.hero_select.champions,
+                &self.shop.items,
+                self.codex_tab,
+                self.codex_index,
+            );
+        } else {
+            self.hud.build_main_menu(w, h, &self.menu, version);
+        }
         if let Some(renderer) = self.renderer.as_mut() {
             renderer.set_hud_mesh(&self.hud.vertices, &self.hud.indices);
         }
@@ -4061,6 +4265,22 @@ impl App {
         let builds = bot_builds(&self.shop, &lineup);
         let count = animated.spawn_bots(&self.cache, &lineup, &builds, &scene.height);
         tracing::info!("bots: {count} bot heroes in the match");
+        if self.demo_potg {
+            if let Some(victim) = animated
+                .bots
+                .iter()
+                .map(|bot| bot.unit)
+                .find(|&unit| animated.units[unit].team == 1)
+            {
+                animated.highlights.push(crate::animated::Highlight {
+                    killer: animated.player_index,
+                    damage: animated.score.get(animated.player_index).damage,
+                    pos: animated.units[victim].pos,
+                    time: animated.hud_time,
+                });
+                animated.match_over = Some(0);
+            }
+        }
         let lane = blue_lanes.first().copied().flatten();
         let picks = self.hero_select.spell_picks.to_vec();
         Self::give_player_spells(&mut animated, &champion.class, &picks, lane);
@@ -4086,6 +4306,10 @@ impl App {
         self.title_timer = 0.0;
         self.title_frames = 0;
         self.app_time = 0.0;
+        self.match_settled = false;
+        self.potg = None;
+        self.profile_open = false;
+        self.codex_open = false;
         self.lmb_down = false;
         self.rmb_down = false;
         self.lmb_press = None;
@@ -4427,6 +4651,10 @@ impl App {
     /// it. Returns true when the click belonged to a control or panel, so the
     /// old HUD and the world do not also act on it.
     fn live_interface_click(&mut self, width: f32, height: f32) -> bool {
+        if self.potg.is_some() {
+            self.potg = None;
+            return true;
+        }
         if !self.ui_live {
             return false;
         }
@@ -5095,6 +5323,7 @@ fn draw_ui_overlay(
     selected: Option<usize>,
     scoreboard: bool,
     wheel: Option<rift_ui::hud::state::WheelState>,
+    potg_active: bool,
 ) -> Option<rift_ui::hud::Layout> {
     let theme = theme?;
     let mut placed_out = None;
@@ -5129,7 +5358,7 @@ fn draw_ui_overlay(
                     ));
                 }
                 // The nexus has fallen: the results screen takes over.
-                if animated.match_over.is_some() {
+                if animated.match_over.is_some() && !potg_active {
                     state.result = Some(crate::ui_live::result(animated, shop, player.match_time));
                 }
                 state.allies = crate::ui_live::allies(animated);

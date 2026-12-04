@@ -591,6 +591,16 @@ pub struct Effect {
     pub color: [u8; 3],
 }
 
+/// One champion kill kept for the post-match Play of the Game camera.
+#[derive(Debug, Clone, Copy)]
+pub struct Highlight {
+    pub killer: usize,
+    /// The killer's hero damage at the moment of the kill.
+    pub damage: u32,
+    pub pos: Vec3,
+    pub time: f32,
+}
+
 /// A short-lived billboard spark. Particles are cosmetic and deterministic:
 /// they use the scene RNG and never touch combat state.
 pub struct Particle {
@@ -1050,6 +1060,8 @@ pub struct AnimatedScene {
     pub announcement_pinned: bool,
     /// Recent kill messages, newest last.
     pub kill_feed: Vec<(String, f32)>,
+    /// Champion kills, newest last; the post-match highlight reads this.
+    pub highlights: Vec<Highlight>,
     /// Minimap ping on the last enemy the player hit.
     pub ping: Option<(Vec3, f32)>,
     /// The teleport scroll's numbers (`data/spells/teleport_scroll.json`).
@@ -1690,6 +1702,7 @@ impl AnimatedScene {
             announcement: None,
             announcement_pinned: false,
             kill_feed: Vec::new(),
+            highlights: Vec::new(),
             ping: None,
             scroll_config,
             scroll_pings: Vec::new(),
@@ -1904,6 +1917,24 @@ impl AnimatedScene {
 
     pub fn player_pos(&self) -> Vec3 {
         self.units[self.player_index].pos
+    }
+
+    /// Index of the local player's unit.
+    pub fn player_index(&self) -> usize {
+        self.player_index
+    }
+
+    /// The local hero's hero-on-hero damage, for the career profile.
+    pub fn player_damage(&self) -> u32 {
+        self.score.get(self.player_index).damage
+    }
+
+    /// The most damaging champion kill of the match, latest wins ties.
+    pub fn best_highlight(&self) -> Option<Highlight> {
+        self.highlights
+            .iter()
+            .max_by_key(|highlight| (highlight.damage, highlight.time as u64))
+            .copied()
     }
 
     pub fn player_stats(&self) -> PlayerStats {
@@ -6024,6 +6055,17 @@ impl AnimatedScene {
         });
         if target_kind.is_champion() {
             let credit = self.score.hero_died(index, hero_killer);
+            if let Some(killer) = credit.killer {
+                self.highlights.push(Highlight {
+                    killer,
+                    damage: self.score.get(killer).damage,
+                    pos: self.units[index].pos,
+                    time: self.hud_time,
+                });
+                if self.highlights.len() > 48 {
+                    self.highlights.remove(0);
+                }
+            }
             let shutdown = victim_streak >= 3 && credit.killer.is_some();
             self.pay_kill_bonus(index, &credit);
             self.pay_assist_gold(index, &credit);

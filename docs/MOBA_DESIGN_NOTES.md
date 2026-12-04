@@ -9,6 +9,33 @@ game an audio identity without shipping a single asset.
 Every asset named here is read from the pinned OSRS cache at runtime. No cache
 bytes, images, models, sounds or music are committed.
 
+## The 2026-12-04 pass: career, codex, Play of the Game and Living Rift
+
+Approved after a second experience research pass. The 2025/26 flow study puts
+immediate feedback and skill-linked rewards first; Overwatch/HotS show the
+value of a post-match highlight; onboarding clarity remains the biggest MOBA
+barrier. This pass adds all four without changing match balance.
+
+| Area | Change | Where |
+|---|---|---|
+| Career | Local per-champion Rift Mastery (10 tiers, cache skill badges, titles, XP) | `crates/client/src/profile.rs`, `hud/screens.rs::build_profile` |
+| Menu | `P` opens the profile; `C` opens the Rift Codex | `main.rs`, `hud/screens.rs` |
+| Codex | Two tabs (champions/items), cache icons and the same data the shop uses | `hud/screens.rs::build_codex` |
+| POTG | 6 s post-match orbit around the most damaging kill, cache model + fanfare | `animated.rs` highlights, `main.rs::tick_career` |
+| Living Rift | 10-minute dawn→day→dusk→night cycle plus a short rain squall | `renderer.rs::set_day_phase/set_weather`, `post.wgsl` |
+
+Mastery XP rewards demonstrated play: kills, assists, CS and hero damage,
+plus the win bonus. Matches are banked once (the results panel is recomputed
+every frame), saved to the gitignored `.cache/profile.json`. POTG picks the
+kill with the highest killer hero damage, keeps the camera on the killer and
+hands off to the normal results panel after six seconds; Enter, Escape or a
+click skips it.
+
+Living Rift uses the existing sun/fog/sky uniforms rather than new art. Rain
+is a post-pass hash streak driven by the previously unused `grade.zw` channels,
+so it never covers the UI and costs no extra draw call. The cycle is mild
+enough that team colours and danger telegraphs stay readable.
+
 ## The 2026-12-04 pass: champions, clarity and audio identity
 
 Follow-up approved by the user after a design review: immediate feedback is

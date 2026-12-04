@@ -500,6 +500,11 @@ pub struct Renderer {
     shadow_bind_group: wgpu::BindGroup,
     scene_buffer: wgpu::Buffer,
     scene_globals: SceneGlobals,
+    /// The map's authored late-afternoon atmosphere, the day-cycle anchor.
+    base_atmosphere: Atmosphere,
+    /// Post-pass rain overlay: intensity 0..1 and a scrolling clock.
+    rain_intensity: f32,
+    rain_time: f32,
     _shadow_texture: wgpu::Texture,
     shadow_view: wgpu::TextureView,
     shadow_mode: u32,
@@ -782,6 +787,7 @@ impl Renderer {
             ..Default::default()
         });
 
+        let base_atmosphere = scene.atmosphere.clone();
         let scene_globals = SceneGlobals::from_atmosphere(&scene.atmosphere);
         let scene_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scene globals uniform"),
@@ -1594,6 +1600,9 @@ impl Renderer {
             shadow_bind_group,
             scene_buffer,
             scene_globals,
+            base_atmosphere,
+            rain_intensity: 0.0,
+            rain_time: 0.0,
             _shadow_texture: shadow_texture,
             shadow_view,
             shadow_mode: 2,
@@ -1835,6 +1844,104 @@ impl Renderer {
         self.ssao.update(&self.queue, Camera::projection(aspect));
     }
 
+    /// Blend the map's authored atmosphere through a four-point day cycle:
+    /// dawn (0.0), day (0.25), dusk (0.5) and night (0.75). Values are mild
+    /// enough that team colours and danger telegraphs stay readable.
+    pub fn set_day_phase(&mut self, phase: f32) {
+        type Key = (
+            [f32; 3],
+            [f32; 3],
+            [f32; 3],
+            [f32; 3],
+            [f32; 3],
+            [f32; 3],
+            [f32; 3],
+            f32,
+        );
+        // sun dir, sun colour, ambient sky, ambient ground, fog, sky top,
+        // sky horizon, fog-density multiplier.
+        let keys: [Key; 4] = [
+            (
+                [-0.38, 0.30, 0.30],
+                [1.15, 0.78, 0.58],
+                [0.62, 0.52, 0.55],
+                [0.38, 0.33, 0.30],
+                [0.62, 0.55, 0.62],
+                [0.30, 0.38, 0.62],
+                [1.00, 0.66, 0.44],
+                1.05,
+            ),
+            (
+                [-0.42, 0.62, 0.38],
+                [1.00, 0.96, 0.88],
+                [0.58, 0.66, 0.82],
+                [0.40, 0.38, 0.34],
+                [0.58, 0.64, 0.70],
+                [0.34, 0.56, 0.86],
+                [0.82, 0.86, 0.88],
+                1.0,
+            ),
+            (
+                [-0.52, 0.22, 0.18],
+                [1.35, 0.66, 0.38],
+                [0.58, 0.48, 0.52],
+                [0.36, 0.30, 0.28],
+                [0.56, 0.46, 0.48],
+                [0.32, 0.30, 0.52],
+                [1.00, 0.48, 0.30],
+                1.08,
+            ),
+            (
+                [-0.20, 0.26, 0.30],
+                [0.48, 0.56, 0.86],
+                [0.30, 0.36, 0.52],
+                [0.22, 0.25, 0.32],
+                [0.16, 0.20, 0.30],
+                [0.04, 0.07, 0.16],
+                [0.12, 0.18, 0.30],
+                1.35,
+            ),
+        ];
+        let p = phase.rem_euclid(1.0) * 4.0;
+        let index = (p as usize) % 4;
+        let t = p.fract();
+        let a = keys[index];
+        let b = keys[(index + 1) % 4];
+        let mix = |x: [f32; 3], y: [f32; 3]| {
+            [
+                x[0] + (y[0] - x[0]) * t,
+                x[1] + (y[1] - x[1]) * t,
+                x[2] + (y[2] - x[2]) * t,
+            ]
+        };
+        let sun = mix(a.0, b.0);
+        let sun = Vec3::from_array(sun).normalize_or_zero();
+        self.scene_globals.sun_dir = [sun.x, sun.y, sun.z, 0.0];
+        let color = |v: [f32; 3]| {
+            [
+                srgb_to_linear(v[0]),
+                srgb_to_linear(v[1]),
+                srgb_to_linear(v[2]),
+                1.0,
+            ]
+        };
+        self.scene_globals.sun_color = color(mix(a.1, b.1));
+        self.scene_globals.ambient_sky = color(mix(a.2, b.2));
+        self.scene_globals.ambient_ground = color(mix(a.3, b.3));
+        self.scene_globals.fog_color = color(mix(a.4, b.4));
+        self.scene_globals.sky_top = color(mix(a.5, b.5));
+        self.scene_globals.sky_horizon = color(mix(a.6, b.6));
+        self.scene_globals.fog_params[0] =
+            self.base_atmosphere.fog_density * (a.7 + (b.7 - a.7) * t);
+    }
+
+    /// Set the post-pass rain overlay. `intensity` 0..1 and `time` scrolls.
+    pub fn set_weather(&mut self, intensity: f32, time: f32) {
+        self.rain_intensity = intensity.clamp(0.0, 1.0);
+        self.rain_time = time;
+        self.write_post_uniform();
+    }
+
     fn upload_globals(&mut self) {
         self.queue.write_buffer(
             &self.scene_buffer,
@@ -1959,7 +2066,12 @@ impl Renderer {
     fn write_post_uniform(&mut self) {
         let pulse = 0.72 + 0.28 * (self.danger_clock * DANGER_PULSE).sin();
         let uniform = PostUniform {
-            grade: [self.death_grade, self.danger * pulse, 0.0, 0.0],
+            grade: [
+                self.death_grade,
+                self.danger * pulse,
+                self.rain_intensity,
+                self.rain_time,
+            ],
         };
         self.queue
             .write_buffer(&self.post_uniform, 0, bytemuck::bytes_of(&uniform));

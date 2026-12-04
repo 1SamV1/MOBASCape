@@ -271,7 +271,9 @@ Put `keys.json` next to `main_file_cache.dat2`, or pass `--keys`.
   Vengeance, Ice Barrage, Entangle, Tele Block; see `docs/SPELLS.md`)
 - **T**: teleport scroll, a 3 s channel to the allied structure nearest the
   cursor or minimap point (every hero, 80 s)
+- **P / C** (main menu): career profile / Rift Codex; `TAB` switches codex tabs, arrows browse
 - **G / H**: open the emote / ping wheel; **1-4** choose a slot, **M** mutes its sounds
+- After a match: Play of the Game orbit plays first; **Enter / Esc / click** skips to results
 - **B**: toggle the Fountain Shop
 - **Click a category**: filter shop items
 - **Click an item card**: select it; use **Buy** or **Sell** in the detail pane

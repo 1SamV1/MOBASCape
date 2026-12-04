@@ -166,6 +166,21 @@ fn grade(uv: vec2<f32>, base: vec3<f32>, dimensions: vec2<f32>) -> vec3<f32> {
         color = mix(color, red, danger * edge * 0.58);
     }
 
+    // ---- Rain overlay (Living Rift) --------------------------------------
+    // grade.z is intensity 0..1, grade.w is a scrolling clock. Thin
+    // hash streaks sit over the grade without touching the UI, which is
+    // drawn after post.
+    let rain = post.grade.z;
+    if (rain > 0.0) {
+        let scroll = vec2<f32>(post.grade.w * 0.08, post.grade.w * 0.55);
+        let skewed = uv + vec2<f32>(uv.y * 0.10, 0.0) + scroll;
+        let cell = floor(skewed * vec2<f32>(150.0, 80.0));
+        let n = fract(sin(dot(cell, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+        let streak = smoothstep(0.94, 0.995, n);
+        let edge = smoothstep(0.0, 0.25, uv.y) * smoothstep(1.0, 0.75, uv.y);
+        color = mix(color, vec3<f32>(0.62, 0.70, 0.82), streak * rain * edge * 0.16);
+    }
+
     let dither = fract(sin(dot(uv * dimensions, vec2<f32>(12.9898, 78.233))) * 43758.5453);
     color += (dither - 0.5) / 255.0;
     return clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));

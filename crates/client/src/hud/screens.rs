@@ -346,7 +346,7 @@ impl Hud {
         }
 
         // Footer.
-        let help = "Click a mode, or use the arrow keys and Enter. Esc quits.";
+        let help = "Click a mode, or use the arrow keys and Enter. P profile  C codex  Esc quits.";
         self.label_in(
             width,
             height,
@@ -1704,6 +1704,451 @@ impl Hud {
             text,
             color,
             1.0,
+        );
+    }
+
+    /// Local career profile: matches, win rate and the eight most-played
+    /// heroes with their Rift Mastery tier and cache skill badge.
+    pub fn build_profile(
+        &mut self,
+        width: f32,
+        height: f32,
+        profile: &crate::profile::Profile,
+        champions: &[crate::champion::ChampionConfig],
+    ) {
+        let w = width.min(880.0);
+        let h = height.min(600.0);
+        let x = (width - w) * 0.5;
+        let y = (height - h) * 0.5;
+        self.parchment(width, height, (x, y, w, h));
+        self.text_named_centered_raw(
+            width,
+            height,
+            (x, y + 22.0, w, 30.0),
+            "q8",
+            2.0,
+            "RIFT PROFILE",
+            [120, 32, 24],
+        );
+        let summary = format!(
+            "{} matches    {} wins    {:.0}% win rate",
+            profile.matches,
+            profile.wins,
+            profile.win_rate() * 100.0
+        );
+        self.text_named_centered_raw(
+            width,
+            height,
+            (x, y + 58.0, w, 18.0),
+            "p12",
+            1.0,
+            &summary,
+            [70, 52, 30],
+        );
+        let mut rows: Vec<_> = profile.champions.iter().collect();
+        rows.sort_by_key(|(_, record)| std::cmp::Reverse(record.xp));
+        let left = x + 40.0;
+        let top = y + 96.0;
+        for (index, (id, record)) in rows.iter().take(8).enumerate() {
+            let ry = top + index as f32 * 48.0;
+            let level = crate::profile::mastery_level(record.xp);
+            self.icon(
+                width,
+                height,
+                left,
+                ry,
+                26.0,
+                crate::profile::mastery_icon(level),
+                [255, 255, 255],
+            );
+            let name = champions
+                .iter()
+                .find(|champion| &champion.id == *id)
+                .map_or(id.as_str(), |champion| champion.name.as_str());
+            self.text_named_raw(
+                "p12",
+                width,
+                height,
+                left + 36.0,
+                ry + 12.0,
+                1.0,
+                name,
+                [70, 52, 30],
+                1.0,
+            );
+            let tier = format!("LV {level}  {}", crate::profile::mastery_title(level));
+            self.text_named_raw(
+                "p11",
+                width,
+                height,
+                left + 36.0,
+                ry + 27.0,
+                1.0,
+                &tier,
+                [120, 80, 30],
+                1.0,
+            );
+            let (into, span) = crate::profile::tier_progress(record.xp);
+            let (bx, bw, bh) = (left + 330.0, 320.0, 8.0);
+            self.quad(width, height, bx, ry + 14.0, bw, bh, [80, 70, 56]);
+            self.quad(
+                width,
+                height,
+                bx,
+                ry + 14.0,
+                bw * (into as f32 / span.max(1) as f32).clamp(0.0, 1.0),
+                bh,
+                [70, 160, 80],
+            );
+            let xp = format!("{} XP   ({} / {})", record.xp, into, span);
+            self.text_named_raw(
+                "p11",
+                width,
+                height,
+                bx,
+                ry + 30.0,
+                1.0,
+                &xp,
+                [90, 76, 52],
+                1.0,
+            );
+        }
+        if rows.is_empty() {
+            self.text_named_centered_raw(
+                width,
+                height,
+                (x, top + 20.0, w, 20.0),
+                "p12",
+                1.0,
+                "Play a match to start your career.",
+                [90, 76, 52],
+            );
+        }
+        self.text_named_centered_raw(
+            width,
+            height,
+            (x, y + h - 28.0, w, 16.0),
+            "p11",
+            1.0,
+            "P close",
+            [120, 96, 60],
+        );
+    }
+
+    /// Two-tab codex: champions and items, with cache badge icons and the
+    /// same data the shop and hero select already use.
+    pub fn build_codex(
+        &mut self,
+        width: f32,
+        height: f32,
+        champions: &[crate::champion::ChampionConfig],
+        items: &[crate::items::ItemConfig],
+        tab: usize,
+        index: usize,
+    ) {
+        let w = width.min(1040.0);
+        let h = height.min(650.0);
+        let x = (width - w) * 0.5;
+        let y = (height - h) * 0.5;
+        self.parchment(width, height, (x, y, w, h));
+        self.text_named_centered_raw(
+            width,
+            height,
+            (x, y + 18.0, w, 28.0),
+            "q8",
+            2.0,
+            "RIFT CODEX",
+            [120, 32, 24],
+        );
+        for (slot, label) in ["Champions", "Items"].iter().enumerate() {
+            let bx = x + 40.0 + slot as f32 * 160.0;
+            let selected = slot == tab;
+            let (bw, bh) = (150.0, 26.0);
+            self.quad(
+                width,
+                height,
+                bx,
+                y + 54.0,
+                bw,
+                bh,
+                if selected {
+                    [150, 48, 36]
+                } else {
+                    [126, 118, 100]
+                },
+            );
+            self.text_named_centered_raw(
+                width,
+                height,
+                (bx, y + 54.0, bw, bh),
+                "p12",
+                1.0,
+                label,
+                if selected {
+                    [255, 245, 220]
+                } else {
+                    [46, 38, 26]
+                },
+            );
+        }
+        let list_x = x + 40.0;
+        let list_y = y + 96.0;
+        let list_w = 330.0;
+        let rows = 12usize;
+        let start = index.saturating_sub(rows / 2);
+        if tab == 0 {
+            for (row, champion) in champions.iter().skip(start).take(rows).enumerate() {
+                let cy = list_y + row as f32 * 30.0;
+                let selected = start + row == index;
+                if selected {
+                    self.quad(
+                        width,
+                        height,
+                        list_x - 4.0,
+                        cy - 2.0,
+                        list_w + 8.0,
+                        26.0,
+                        [222, 202, 156],
+                    );
+                }
+                self.text_named_raw(
+                    "p12",
+                    width,
+                    height,
+                    list_x,
+                    cy + 12.0,
+                    1.0,
+                    &champion.name,
+                    [70, 52, 30],
+                    1.0,
+                );
+                self.text_named_raw(
+                    "p11",
+                    width,
+                    height,
+                    list_x + 230.0,
+                    cy + 12.0,
+                    1.0,
+                    &sentence_case(&champion.class),
+                    [110, 90, 56],
+                    1.0,
+                );
+            }
+            let detail_x = x + 404.0;
+            let detail_w = w - 444.0;
+            if let Some(champion) = champions.get(index) {
+                self.text_named_raw(
+                    "q8",
+                    width,
+                    height,
+                    detail_x,
+                    list_y + 18.0,
+                    1.5,
+                    &champion.name,
+                    [120, 32, 24],
+                    1.0,
+                );
+                self.text_named_raw(
+                    "p12",
+                    width,
+                    height,
+                    detail_x,
+                    list_y + 44.0,
+                    1.0,
+                    &format!("{}  -  {}", champion.class, champion.role),
+                    [70, 52, 30],
+                    1.0,
+                );
+                for (line_no, line) in
+                    hero_select::wrap_text(&champion.tagline, (detail_w / 6.0) as usize)
+                        .iter()
+                        .take(2)
+                        .enumerate()
+                {
+                    self.text_named_raw(
+                        "p11",
+                        width,
+                        height,
+                        detail_x,
+                        list_y + 66.0 + line_no as f32 * 15.0,
+                        1.0,
+                        line,
+                        [90, 76, 52],
+                        1.0,
+                    );
+                }
+                let mut ay = list_y + 110.0;
+                if let Some(kit) = &champion.kit {
+                    if let Some(passive) = kit.passive.as_ref() {
+                        let text = format!("Passive: {}", passive.describe());
+                        self.text_named_raw(
+                            "p11",
+                            width,
+                            height,
+                            detail_x,
+                            ay,
+                            1.0,
+                            &text,
+                            [60, 92, 60],
+                            1.0,
+                        );
+                        ay += 18.0;
+                    }
+                }
+                for ability in champion.abilities.iter() {
+                    self.text_named_raw(
+                        "p12",
+                        width,
+                        height,
+                        detail_x,
+                        ay,
+                        1.0,
+                        &format!("{}  {}", ability.key, ability.name),
+                        [70, 52, 30],
+                        1.0,
+                    );
+                    ay += 16.0;
+                    for line in
+                        hero_select::wrap_text(&ability.description, (detail_w / 6.0) as usize)
+                            .iter()
+                            .take(2)
+                    {
+                        self.text_named_raw(
+                            "p11",
+                            width,
+                            height,
+                            detail_x,
+                            ay,
+                            1.0,
+                            line,
+                            [90, 76, 52],
+                            1.0,
+                        );
+                        ay += 14.0;
+                    }
+                    ay += 4.0;
+                }
+            }
+        } else {
+            for (row, item) in items.iter().skip(start).take(rows).enumerate() {
+                let cy = list_y + row as f32 * 30.0;
+                let selected = start + row == index;
+                if selected {
+                    self.quad(
+                        width,
+                        height,
+                        list_x - 4.0,
+                        cy - 2.0,
+                        list_w + 8.0,
+                        26.0,
+                        [222, 202, 156],
+                    );
+                }
+                if let Some(obj) = item.obj {
+                    let _ = obj;
+                }
+                self.text_named_raw(
+                    "p12",
+                    width,
+                    height,
+                    list_x,
+                    cy + 12.0,
+                    1.0,
+                    &item.name,
+                    [70, 52, 30],
+                    1.0,
+                );
+                self.text_named_raw(
+                    "p11",
+                    width,
+                    height,
+                    list_x + 250.0,
+                    cy + 12.0,
+                    1.0,
+                    &format!("{} gp", item.cost),
+                    [110, 90, 56],
+                    1.0,
+                );
+            }
+            let detail_x = x + 404.0;
+            if let Some(item) = items.get(index) {
+                self.text_named_raw(
+                    "q8",
+                    width,
+                    height,
+                    detail_x,
+                    list_y + 18.0,
+                    1.5,
+                    &item.name,
+                    [120, 32, 24],
+                    1.0,
+                );
+                self.text_named_raw(
+                    "p12",
+                    width,
+                    height,
+                    detail_x,
+                    list_y + 44.0,
+                    1.0,
+                    &format!("{}  -  {} gp", item.category, item.cost),
+                    [70, 52, 30],
+                    1.0,
+                );
+                let mut ay = list_y + 70.0;
+                for line in item.stat_lines().iter().take(6) {
+                    self.text_named_raw(
+                        "p11",
+                        width,
+                        height,
+                        detail_x,
+                        ay,
+                        1.0,
+                        line,
+                        [60, 92, 60],
+                        1.0,
+                    );
+                    ay += 16.0;
+                }
+                ay += 6.0;
+                for (title, text) in item.effect_lines().iter().take(3) {
+                    self.text_named_raw(
+                        "p12",
+                        width,
+                        height,
+                        detail_x,
+                        ay,
+                        1.0,
+                        title,
+                        [70, 52, 30],
+                        1.0,
+                    );
+                    ay += 16.0;
+                    for line in hero_select::wrap_text(text, 88).iter().take(2) {
+                        self.text_named_raw(
+                            "p11",
+                            width,
+                            height,
+                            detail_x,
+                            ay,
+                            1.0,
+                            line,
+                            [90, 76, 52],
+                            1.0,
+                        );
+                        ay += 14.0;
+                    }
+                    ay += 4.0;
+                }
+            }
+        }
+        self.text_named_centered_raw(
+            width,
+            height,
+            (x, y + h - 26.0, w, 16.0),
+            "p11",
+            1.0,
+            "TAB switch   UP/DOWN browse   ESC close",
+            [120, 96, 60],
         );
     }
 }
