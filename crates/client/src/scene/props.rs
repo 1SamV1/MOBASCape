@@ -767,6 +767,12 @@ mod tests {
             .expect("map.json");
         let json: serde_json::Value = serde_json::from_str(&text).expect("map json");
         let props: PropsJson = serde_json::from_value(json["props"].clone()).expect("props block");
+        // The JUNGLE pocket anchors the Gemstone Crab cove and its neighbours.
+        assert!(json["biomes"].as_array().is_some_and(|biomes| {
+            biomes
+                .iter()
+                .any(|biome| biome["id"] == "jungle_crab_cove" && biome["label"] == "JUNGLE")
+        }));
         // Both teams' god statues, cliff lines with blocking footprints, and
         // non-blocking flora.
         for statue in [9146, 1400] {

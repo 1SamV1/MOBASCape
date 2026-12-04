@@ -1025,6 +1025,32 @@
         1.0
       ],
       "budget": 50
+    },
+    {
+      "id": "jungle_crab_cove",
+      "side": "radiant",
+      "label": "JUNGLE",
+      "grass": 1,
+      "region": [
+        42,
+        54
+      ],
+      "rect": [
+        14,
+        18,
+        34,
+        34
+      ],
+      "origin": [
+        2790,
+        2990
+      ],
+      "tint": [
+        0.72,
+        1.05,
+        0.78
+      ],
+      "budget": 45
     }
   ],
   "river": {

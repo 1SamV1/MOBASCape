@@ -153,6 +153,9 @@ cargo run -p rift-client -- --champion monkey --demo-rosh
 # Stand in the TzHaar caldera (2848,3020) or the jungle temple (2790,3040)
 cargo run -p rift-client -- --champion monkey --spawn 2848 3020
 
+# Visit the JUNGLE crab cove: flying squirrels, monkeys, green geckos and a swimming hippo
+cargo run -p rift-client -- --spawn 2807 3007 --distance 1400
+
 # Loop King Awowogei through idle, walk, turn, stop and attack animations
 cargo run -p rift-client -- --demo-anim
 

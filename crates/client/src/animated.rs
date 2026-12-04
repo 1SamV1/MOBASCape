@@ -227,6 +227,10 @@ pub struct AnimatedUnit {
     /// Scenery-creature variant and deterministic wander phase.
     pub ambient_kind: Option<AmbientKind>,
     pub ambient_seed: u32,
+    /// River depth for swimming spawns; zero for everyone else.
+    water_depth: f32,
+    /// World Y below which this unit's faces are hidden (the waterline).
+    clip_y: Option<f32>,
     /// Range at which a watchtower acquires its first target.
     pub lock_range: f32,
     /// Crowd control from kit abilities, and summon lifetime.
@@ -1221,6 +1225,11 @@ impl AnimatedScene {
                 AmbientKind::Crab => 26.0,
                 AmbientKind::Monkey => 170.0,
                 AmbientKind::Parrot => 130.0,
+                AmbientKind::FlyingSquirrel => 110.0,
+                AmbientKind::SquirrelMonkey => 140.0,
+                AmbientKind::PygmyHippo => 34.0,
+                AmbientKind::Gecko => 72.0,
+                AmbientKind::GemstoneCrab => 0.0,
             };
             let mut unit = load_unit(
                 &mut assets,
@@ -1249,6 +1258,7 @@ impl AnimatedScene {
             }
             unit.home = spawn.pos;
             unit.ambient_kind = Some(spawn.kind);
+            unit.water_depth = spawn.water_depth;
             unit.ambient_seed = spawn.pos.x.to_bits()
                 ^ spawn.pos.z.to_bits().rotate_left(13)
                 ^ (units.len() as u32).wrapping_mul(0x9E37_79B9);
@@ -4728,6 +4738,11 @@ impl AnimatedScene {
             AmbientKind::Crab => (1.2 * 128.0, 26.0, 0.0),
             AmbientKind::Monkey => (3.5 * 128.0, 170.0, 0.0),
             AmbientKind::Parrot => (2.4 * 128.0, 130.0, 150.0),
+            AmbientKind::FlyingSquirrel => (2.6 * 128.0, 110.0, 60.0),
+            AmbientKind::SquirrelMonkey => (3.0 * 128.0, 140.0, 0.0),
+            AmbientKind::PygmyHippo => (1.4 * 128.0, 34.0, 0.0),
+            AmbientKind::Gecko => (1.6 * 128.0, 72.0, 0.0),
+            AmbientKind::GemstoneCrab => (0.0, 0.0, 0.0),
         };
         let target = home
             + Vec3::new(
@@ -4758,9 +4773,26 @@ impl AnimatedScene {
                 (time * 6.5 + phase).sin().abs() * 14.0
             }
             AmbientKind::Monkey => 0.0,
+            AmbientKind::FlyingSquirrel => {
+                if unit.moving {
+                    hover + (time * 4.3 + phase).sin() * 18.0
+                } else {
+                    hover
+                }
+            }
             _ => 0.0,
         };
         unit.pos.y = height.height_at(unit.pos.x, unit.pos.z) + flutter;
+        if kind == AmbientKind::PygmyHippo {
+            // The river bed is carved below the water surface. Sit the body
+            // below that surface and clip its faces there, leaving the head
+            // poking out while it paddles a small circuit.
+            let waterline = height.height_at(unit.pos.x, unit.pos.z) + unit.water_depth;
+            unit.pos.y = waterline - 125.0;
+            unit.clip_y = Some(waterline);
+        } else {
+            unit.clip_y = None;
+        }
     }
 
     fn update_minion(&mut self, index: usize, dt: f32, height: &HeightGrid) {
@@ -6962,6 +6994,8 @@ impl AnimatedScene {
                 camp_wander_timer: 0.0,
                 ambient_kind: None,
                 ambient_seed: 0,
+                water_depth: 0.0,
+                clip_y: None,
                 lock_range: 0.0,
                 cc: Default::default(),
                 scroll: Default::default(),
@@ -8457,6 +8491,8 @@ fn build_unit(
         camp_wander_timer: 0.0,
         ambient_kind: None,
         ambient_seed: 0,
+        water_depth: 0.0,
+        clip_y: None,
         lock_range: 0.0,
         cc: Default::default(),
         scroll: Default::default(),
@@ -8865,6 +8901,12 @@ fn append_unit_model(
         let pa = posed_vertex(positions, a as usize, origin, rot, scale_xz, scale_y);
         let pb = posed_vertex(positions, b as usize, origin, rot, scale_xz, scale_y);
         let pc = posed_vertex(positions, c as usize, origin, rot, scale_xz, scale_y);
+        if unit
+            .clip_y
+            .is_some_and(|waterline| (pa.y + pb.y + pc.y) / 3.0 < waterline)
+        {
+            continue;
+        }
 
         let mut normal = (pb - pa).cross(pc - pa).normalize_or_zero();
         if normal.length_squared() < 1e-8 {

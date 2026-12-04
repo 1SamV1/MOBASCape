@@ -1513,6 +1513,11 @@ pub enum AmbientKind {
     Crab,
     Monkey,
     Parrot,
+    FlyingSquirrel,
+    SquirrelMonkey,
+    PygmyHippo,
+    Gecko,
+    GemstoneCrab,
 }
 
 /// Non-combat scenery creatures: they wander, cannot be selected or damaged,
@@ -1527,6 +1532,8 @@ pub struct AmbientSpawn {
     pub pos: Vec3,
     pub scale: f32,
     pub recolors: Vec<(i16, i16)>,
+    /// Water depth for swimming spawns; the waterline is bed + depth.
+    pub water_depth: f32,
 }
 
 pub struct SceneData {
@@ -3729,6 +3736,7 @@ fn build_ambient_spawns(
             pos,
             scale: template.scale,
             recolors: template.recolors.clone(),
+            water_depth: 0.0,
         });
         butterfly_count += 1;
     }
@@ -3784,6 +3792,7 @@ fn build_ambient_spawns(
                     pos,
                     scale: template.scale,
                     recolors: template.recolors.clone(),
+                    water_depth: 0.0,
                 });
                 butterfly_count += 1;
                 placed += 1;
@@ -3839,6 +3848,7 @@ fn build_ambient_spawns(
                     pos,
                     scale: template.scale,
                     recolors: template.recolors.clone(),
+                    water_depth: 0.0,
                 });
                 placed += 1;
                 cow_count += 1;
@@ -3882,6 +3892,7 @@ fn build_ambient_spawns(
                 pos,
                 scale: template.scale,
                 recolors: template.recolors.clone(),
+                water_depth: 0.0,
             });
             monkey_count += 1;
         }
@@ -3916,6 +3927,7 @@ fn build_ambient_spawns(
                 pos,
                 scale: template.scale,
                 recolors: template.recolors.clone(),
+                water_depth: 0.0,
             });
             parrot_count += 1;
         }
@@ -3970,6 +3982,7 @@ fn build_ambient_spawns(
                             pos,
                             scale: template.scale,
                             recolors: template.recolors.clone(),
+                            water_depth: 0.0,
                         });
                         crab_count += 1;
                     }
@@ -3978,15 +3991,150 @@ fn build_ambient_spawns(
         }
     }
 
+    // The jungle crab cove: the Gemstone Crab's Varlamore rainforest
+    // neighbours, generated as ambient wildlife inside the JUNGLE pocket.
+    // The hippo is placed on the riverbed and drawn with a waterline clip
+    // so only its head rides above the surface as it swims.
+    const FLYING_SQUIRREL_NPC: u32 = 14542;
+    const SQUIRREL_MONKEY_NPC: u32 = 14566;
+    const PYGMY_HIPPO_NPC: u32 = 14550;
+    const GECKO_NPC: u32 = 14809;
+    const GEMSTONE_CRAB_NPC: u32 = 14779;
+    let templates = [
+        (
+            AmbientKind::GemstoneCrab,
+            ambient_template(cache, GEMSTONE_CRAB_NPC, 0.55),
+        ),
+        (
+            AmbientKind::FlyingSquirrel,
+            ambient_template(cache, FLYING_SQUIRREL_NPC, 2.2),
+        ),
+        (
+            AmbientKind::SquirrelMonkey,
+            ambient_template(cache, SQUIRREL_MONKEY_NPC, 2.0),
+        ),
+        (
+            AmbientKind::PygmyHippo,
+            ambient_template(cache, PYGMY_HIPPO_NPC, 1.2),
+        ),
+        (AmbientKind::Gecko, ambient_template(cache, GECKO_NPC, 2.5)),
+    ];
+    let mut jungle_rng = Rng::new(0x05A1_77E5_2026);
+    let mut cove_count = [0usize; 5];
+    if let Some([map_x0, map_y0, map_x1, map_y1]) = map.biome_rect("jungle_crab_cove") {
+        // biome_rect is in absolute map tiles; the spawn helpers below work
+        // in this scene block's local tile coordinates.
+        let x0 = map_x0 - origin.0 as f32;
+        let x1 = map_x1 - origin.0 as f32;
+        let y0 = map_y0 - origin.1 as f32;
+        let y1 = map_y1 - origin.1 as f32;
+        let wanted = [1usize, 3, 3, 2, 4];
+        let inside = |tx: f32, ty: f32| tx >= x0 && tx < x1 && ty >= y0 && ty < y1;
+        let mut river_tiles = Vec::new();
+        if let Some(river) = &map.river {
+            for point in &river.points {
+                let local = (point.0 - origin.0 as f32, point.1 - origin.1 as f32);
+                if inside(local.0, local.1) {
+                    river_tiles.push(local);
+                }
+            }
+            for pair in river.points.windows(2) {
+                let mid = (
+                    (pair[0].0 + pair[1].0) * 0.5 - origin.0 as f32,
+                    (pair[0].1 + pair[1].1) * 0.5 - origin.1 as f32,
+                );
+                if inside(mid.0, mid.1) {
+                    river_tiles.push(mid);
+                }
+            }
+        }
+        for (index, (kind, template)) in templates.iter().enumerate() {
+            let Some(template) = template else {
+                continue;
+            };
+            let swimming = *kind == AmbientKind::PygmyHippo;
+            for _ in 0..wanted[index] {
+                for _attempt in 0..48 {
+                    let (tx, ty) = if swimming {
+                        let Some(tile) =
+                            river_tiles.get(cove_count[index] % river_tiles.len().max(1))
+                        else {
+                            break;
+                        };
+                        (tile.0, tile.1)
+                    } else {
+                        (
+                            jungle_rng.range(x0 + 1.0, x1 - 1.0),
+                            jungle_rng.range(y0 + 1.0, y1 - 1.0),
+                        )
+                    };
+                    if !inside(tx, ty) {
+                        continue;
+                    }
+                    let x = (origin.0 as f32 + tx) * 128.0 + 64.0;
+                    let z = (origin.1 as f32 + ty) * 128.0 + 64.0;
+                    if !height.contains(x, z) || map.distance_to_lane(x, z) < 3.0 * 128.0 {
+                        continue;
+                    }
+                    let land = if swimming {
+                        !ground_is_land(colors, size, origin, x, z)
+                    } else {
+                        ground_is_land(colors, size, origin, x, z)
+                    };
+                    if !land {
+                        continue;
+                    }
+                    if spawns.iter().any(|spawn| {
+                        spawn.kind == *kind
+                            && spawn.pos.distance(Vec3::new(x, 0.0, z)) < 2.5 * 128.0
+                    }) {
+                        continue;
+                    }
+                    let water_depth = if swimming {
+                        map.river.as_ref().map_or(0.0, |river| river.depth)
+                    } else {
+                        0.0
+                    };
+                    let y = height.height_at(x, z) - if swimming { water_depth * 2.4 } else { 0.0 };
+                    let mut recolors = template.recolors.clone();
+                    if *kind == AmbientKind::Gecko {
+                        // The cache gecko is painted ochre; rotate its warm
+                        // hues to greens so it reads as a jungle gecko.
+                        recolors.extend([
+                            (6_967, 21_303),
+                            (10_524, 20_764),
+                            (10_529, 20_769),
+                            (10_537, 20_777),
+                            (10_545, 20_785),
+                        ]);
+                    }
+                    spawns.push(AmbientSpawn {
+                        kind: *kind,
+                        model_id: template.models[0],
+                        attachments: template.models[1..].to_vec(),
+                        idle_sequence: template.idle_sequence,
+                        walk_sequence: template.walk_sequence,
+                        pos: Vec3::new(x, y, z),
+                        scale: template.scale,
+                        recolors,
+                        water_depth,
+                    });
+                    cove_count[index] += 1;
+                    break;
+                }
+            }
+        }
+    }
     tracing::info!(
-        "ambient creatures: {} butterflies ({} variants, {} attempts), {} pasture cows, {} monkeys, {} parrots, {} shore crabs",
+        "ambient creatures: {} butterflies ({} variants, {} attempts), {} pasture cows, {} monkeys, {} parrots, {} shore crabs, {:?} jungle critters",
         butterfly_count,
         butterflies.len(),
         butterfly_attempts,
         cow_count,
         monkey_count,
         parrot_count,
-        crab_count
+        crab_count,
+        cove_count
     );
     spawns
 }

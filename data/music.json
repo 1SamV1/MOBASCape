@@ -14,7 +14,8 @@
     "radiant_human_city": { "index": 6, "track": 53, "name": "Royale" },
     "radiant_human_keep": { "index": 6, "track": 104, "name": "Camelot" },
     "radiant_elven_lands": { "index": 6, "track": 252, "name": "Elven Mist" },
-    "radiant_gnome_stronghold": { "index": 6, "track": 33, "name": "Gnome Village" }
+    "radiant_gnome_stronghold": { "index": 6, "track": 33, "name": "Gnome Village" },
+    "jungle_crab_cove": { "index": 6, "track": 114, "name": "Jungly 1" }
   },
   "jingles": {
     "first_blood": { "index": 11, "track": 9, "name": "First Blood" },

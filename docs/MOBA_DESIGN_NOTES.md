@@ -9,6 +9,25 @@ game an audio identity without shipping a single asset.
 Every asset named here is read from the pinned OSRS cache at runtime. No cache
 bytes, images, models, sounds or music are committed.
 
+## The 2026-12-04 pass: the jungle crab cove
+
+The user asked for the Varlamore rainforest neighbours of the Gemstone Crab to
+live in the jungle. All five are cache NPC templates, generated as
+non-combat `UnitKind::Ambient` wildlife inside a new `jungle_crab_cove` biome
+pocket at the river's middle bend:
+
+- Gemstone Crab (NPC 14779, Animaya idle) as the landmark,
+- flying squirrel (14542), squirrel monkey (14566) and gecko (14809) on the
+  green bank, with the cache gecko's ochre palette rotated to green,
+- pygmy hippo (14550) in the river: its world Y is kept below the waterline
+  and faces below that line are clipped, so only the head rides above the
+  surface while it paddles a small circuit.
+
+The pocket has its own Jungly 1 match bed in `data/music.json`. The ambient
+system stays data-light: only NPC ids, scales, palette swaps and placement
+rules are authored; the models, animations and sounds come from the cache. A
+shipped-map test asserts the pocket exists.
+
 ## The 2026-12-04 pass: expression, adaptive music and the Strangled champion
 
 Approved by the user after a research pass over Riot's emote dev blog, GDC's
