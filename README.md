@@ -91,9 +91,9 @@ designed for fast-paced low-team-count matches.
   MIDI dumping
 - `crates/music` + `crates/music-tool` — separate music engine:
   prompt-to-MIDI composition, OSRS/RS3 SoundFont rendering, an MCP server,
-  a song library, cache track/synth inspection, a native `rift-music-ui`
-  piano-roll studio, and live OST assignment
-  (see [docs/MUSIC_ENGINE.md](docs/MUSIC_ENGINE.md))
+  a song library, cache track/synth inspection, a standalone
+  `MobaScape-Music-Studio-x86_64.AppImage` with a native piano-roll editor,
+  and live OST assignment (see [docs/MUSIC_ENGINE.md](docs/MUSIC_ENGINE.md))
 - `crates/ui` — interface drawing layer and stage 3 interface: sprites,
   nine-slice panels, bitmap fonts, paragraph wrapping, clipping, whole-number
   scaling, `HudState`, scale by fit, the collapse order, the score strip,
@@ -149,7 +149,8 @@ cargo run -p rift-tools -- music-list --index 11
 cargo run -p rift-music-tool -- soundfonts list
 cargo run -p rift-music-tool -- compose "calm jungle menu loop in D major, 16 bars" --assign menu
 cargo run -p rift-music-tool -- library
-cargo run -p rift-music-tool --bin rift-music-ui   # native studio
+tools/appimage/build-music.sh --install            # standalone studio AppImage
+cargo run -p rift-music-tool --bin rift-music-ui   # native studio from source
 cargo run -p rift-music-tool -- serve              # MCP stdio server
 
 # Render the 5x5 block and open the hero-select screen

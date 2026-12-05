@@ -27,7 +27,7 @@ command with a URL you choose.
 
 ```
 crates/music/                  MIDI model, composer, SF2 render, library, OST
-crates/music-tool/             rift-music CLI + MCP stdio server
+crates/music-tool/             rift-music CLI + MCP stdio server + studio UI
 data/music/library.json        song catalogue (original metadata)
 data/music/soundfonts.json     local bank names and paths
 data/music/midi/<id>.mid       composed or imported editable MIDI
@@ -57,13 +57,20 @@ Run from the repository root, or pass `--root /path/to/MobaScape` and
 
 ### Music Studio UI
 
-The AppImage includes a native editor. Launch it with:
+The studio is a separate standalone AppImage:
 
 ```sh
-dist/MobaScape-x86_64.AppImage --music
+tools/appimage/build-music.sh
+dist/MobaScape-Music-Studio-x86_64.AppImage
+# or install it:
+tools/appimage/build-music.sh --install
 ```
 
-or use the installed **MobaScape Music Studio** desktop entry. It opens a
+It contains `rift-music-ui` and `rift-music` only — no game client, splash or
+game process. It still uses the checkout as its workspace for
+`data/music/library.json`, `data/music.json` and the local
+`.cache/soundfonts`, `.cache/music` folders. Use the installed **MobaScape
+Music Studio** desktop entry or pass the AppImage path directly. It opens a
 dark OSRS-styled studio with:
 
 - the song library and live filter;

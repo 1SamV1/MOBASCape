@@ -3,7 +3,7 @@
 Type=Application
 Name=MobaScape Music Studio
 Comment=Compose, audition and fine-tune MobaScape music
-Exec=AppRun --music
+Exec=AppRun %U
 Icon=mobascape
 Terminal=false
 Categories=AudioVideo;Audio;Development;

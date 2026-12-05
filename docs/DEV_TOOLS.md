@@ -6,8 +6,18 @@ change normal play: they are CLI flags or function keys.
 ## AppImage launcher (`tools/appimage`)
 
 `tools/appimage/build.sh` writes `dist/MobaScape-x86_64.AppImage`
-(`--install` also copies it to `~/Applications` and adds game and music-studio
-menu entries). Use `dist/MobaScape-x86_64.AppImage --music` for the editor.
+(`--install` also copies it to `~/Applications` and adds a game menu entry).
+The music studio lives in its own AppImage, built by
+`tools/appimage/build-music.sh`:
+
+```sh
+tools/appimage/build-music.sh            # dist/MobaScape-Music-Studio-x86_64.AppImage
+tools/appimage/build-music.sh --install  # ~/Applications + menu entry
+```
+
+It contains `rift-music-ui` and `rift-music`, not the game client or splash, so
+it never starts the game. Use the Music Studio menu entry or run the AppImage
+directly.
 The AppImage is splash-first and fast by default. Every launch it:
 
 1. shows the original **Rift is starting** 3D splash immediately;
