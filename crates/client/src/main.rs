@@ -53,7 +53,7 @@ use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Window, WindowId, WindowLevel};
+use winit::window::{UserAttentionType, Window, WindowId, WindowLevel};
 
 use crate::animated::{AnimatedScene, BuyOutcome, FloatStyle, UnitKind};
 use crate::champion::ChampionConfig;
@@ -1952,6 +1952,7 @@ impl ApplicationHandler for App {
                     if let Some(window) = self.window.as_ref() {
                         window.set_window_level(WindowLevel::AlwaysOnTop);
                         window.focus_window();
+                        window.request_user_attention(Some(UserAttentionType::Critical));
                         self.splash_handoff = 20.0;
                     }
                 }
