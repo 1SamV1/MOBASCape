@@ -53,9 +53,23 @@ enum Command {
         #[arg(long)]
         delete_files: bool,
     },
+    /// Analyze a description and report the fields it would autofill.
+    Analyze {
+        /// Long-form description, or use --prompt-file.
+        #[arg(required_unless_present = "prompt_file")]
+        prompt: Option<String>,
+        #[arg(long)]
+        prompt_file: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Compose a song from a text prompt.
     Compose {
-        prompt: String,
+        #[arg(required_unless_present = "prompt_file")]
+        prompt: Option<String>,
+        /// Read the prompt from a text/Markdown file (good for long descriptions).
+        #[arg(long)]
+        prompt_file: Option<PathBuf>,
         #[arg(long)]
         id: Option<String>,
         #[arg(long)]
@@ -297,8 +311,48 @@ fn main() -> Result<()> {
             println!("removed {}", removed.summary());
             Ok(())
         }
+        Command::Analyze {
+            prompt,
+            prompt_file,
+            json,
+        } => {
+            let prompt = resolve_prompt(prompt, prompt_file)?;
+            let analysis = rift_music::compose::analyze_prompt(&prompt);
+            if json {
+                print_json(&serde_json::to_value(&analysis)?)?;
+            } else {
+                if let Some(title) = &analysis.title {
+                    println!("title: {title}");
+                }
+                if let Some(bpm) = analysis.bpm {
+                    println!("bpm: {bpm:.0}");
+                }
+                if let Some(key) = &analysis.key {
+                    println!("key: {key}");
+                }
+                if let Some(bars) = analysis.bars {
+                    println!("bars: {bars}");
+                }
+                if let Some(duration) = analysis.duration_seconds {
+                    println!("duration: {:.1}s", duration);
+                }
+                println!("sections: {}", analysis.sections);
+                if !analysis.instruments.is_empty() {
+                    println!("instruments: {}", analysis.instruments.join(", "));
+                }
+                if !analysis.chords.is_empty() {
+                    println!("chords: {}", analysis.chords.join(" "));
+                }
+                println!("loops: {}", analysis.loops);
+                if !analysis.summary.is_empty() {
+                    println!("summary: {}", analysis.summary);
+                }
+            }
+            Ok(())
+        }
         Command::Compose {
             prompt,
+            prompt_file,
             id,
             title,
             bank,
@@ -311,6 +365,7 @@ fn main() -> Result<()> {
             gain,
             json,
         } => {
+            let prompt = resolve_prompt(prompt, prompt_file)?;
             let options = rift_music::ComposeOptions {
                 prompt,
                 id,
@@ -556,5 +611,15 @@ fn print_entry(entry: &rift_music::SongEntry) {
     }
     if !entry.prompt.is_empty() {
         println!("  prompt: {}", entry.prompt);
+    }
+}
+
+fn resolve_prompt(prompt: Option<String>, prompt_file: Option<PathBuf>) -> Result<String> {
+    match (prompt, prompt_file) {
+        (Some(prompt), None) => Ok(prompt),
+        (None, Some(path)) => std::fs::read_to_string(&path)
+            .with_context(|| format!("read prompt file {}", path.display())),
+        (Some(_), Some(_)) => anyhow::bail!("pass either a prompt or --prompt-file, not both"),
+        (None, None) => anyhow::bail!("pass a prompt or --prompt-file"),
     }
 }

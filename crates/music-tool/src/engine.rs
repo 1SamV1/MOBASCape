@@ -6,7 +6,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use rift_cache::Cache;
 use rift_music::audio::AudioStats;
-use rift_music::compose::{ComposeOptions, compose};
+use rift_music::compose::{ComposeOptions, PromptAnalysis, analyze_prompt, compose};
 use rift_music::library::{Library, SongEntry, default_library_path, now_seconds, slugify};
 use rift_music::ost::{self, OstStatus};
 use rift_music::song::{Analysis, Note, Song};
@@ -34,6 +34,9 @@ pub struct ComposeResult {
     pub rendered: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub render_error: Option<String>,
+    /// Fields detected from the description, useful for autofilling a form.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub analysis: Option<PromptAnalysis>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -134,6 +137,7 @@ impl Engine {
     }
 
     pub fn compose(&mut self, options: ComposeOptions) -> Result<ComposeResult> {
+        let analysis = analyze_prompt(&options.prompt);
         let composed = compose(options.clone());
         let id = match &options.id {
             Some(id) => {
@@ -175,6 +179,7 @@ impl Engine {
             story: composed.story,
             rendered: render_error.is_none(),
             render_error,
+            analysis: Some(analysis),
         })
     }
 
@@ -297,6 +302,7 @@ impl Engine {
             story: format!("Imported {} into the library.", path.display()),
             rendered: render_error.is_none(),
             render_error,
+            analysis: None,
         })
     }
 
@@ -807,6 +813,7 @@ impl Engine {
             ),
             rendered: render_error.is_none(),
             render_error,
+            analysis: None,
         })
     }
 

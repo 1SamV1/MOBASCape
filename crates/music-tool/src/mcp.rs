@@ -164,6 +164,12 @@ fn call_tool(engine: &mut Engine, name: &str, args: &Value) -> Result<Value> {
                 .unwrap_or(false);
             Ok(serde_json::to_value(engine.remove_song(&id, delete)?)?)
         }
+        "analyze_prompt" => {
+            let prompt = required(args, "prompt")?;
+            Ok(serde_json::to_value(rift_music::compose::analyze_prompt(
+                &prompt,
+            ))?)
+        }
         "compose_song" => {
             let options: ComposeOptions = serde_json::from_value(args.clone())
                 .context("compose_song arguments (prompt, bpm, key, bars, seed, bank, loops)")?;
@@ -416,7 +422,8 @@ fn call_tool(engine: &mut Engine, name: &str, args: &Value) -> Result<Value> {
         "help" => Ok(json!({
             "workflow": [
                 "1. soundfonts_list - check whether osrs.sf2 / rs3.sf2 are installed.",
-                "2. compose_song - text prompt, bpm, key, bars, seed, bank.",
+                "2. analyze_prompt - detect title, bpm, key, bars, sections, instruments and chords from a long description.",
+            "3. compose_song - text prompt, bpm, key, bars, seed, bank.",
                 "3. song_get / song_analyze - inspect the draft.",
                 "4. song_set_notes or song_patch - refine notes, tempo, key, tags.",
                 "5. render_song - render MIDI through the chosen bank to .cache/music/audio/<id>.wav.",
@@ -469,8 +476,19 @@ fn tools() -> Value {
             }
         },
         {
+            "name": "analyze_prompt",
+            "description": "Analyze a long-form song description. Returns the detected title, BPM, key, bars, duration, section count, instruments, chords and a summary. Use this to autofill a new-song form before composing.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["prompt"],
+                "properties": {
+                    "prompt": { "type": "string", "description": "Programme note or prompt, e.g. a full section-by-section song description." }
+                }
+            }
+        },
+        {
             "name": "compose_song",
-            "description": "Compose a deterministic OSRS/RS3-style song from a text prompt. Returns the library entry, arrangement story and render status. Use seed for variations.",
+            "description": "Compose a deterministic OSRS/RS3-style song from a text prompt. Long descriptions are parsed into sections, chords (symbols or roman numerals), tempo, key and instrumentation. Returns the library entry, arrangement story, detected fields and render status. Use seed for variations.",
             "inputSchema": {
                 "type": "object",
                 "required": ["prompt"],
@@ -480,7 +498,7 @@ fn tools() -> Value {
                     "title": { "type": "string" },
                     "bpm": { "type": "number" },
                     "key": { "type": "string", "description": "e.g. 'D minor', 'F# major', 'A dorian'." },
-                    "bars": { "type": "integer", "minimum": 4, "maximum": 128 },
+                    "bars": { "type": "integer", "minimum": 4, "maximum": 2048 },
                     "seed": { "type": "integer" },
                     "bank": { "type": "string", "description": "SoundFont bank id, normally osrs or rs3." },
                     "loops": { "type": "boolean" },
