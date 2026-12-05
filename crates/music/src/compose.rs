@@ -58,6 +58,10 @@ impl Mood {
         let text = prompt.to_ascii_lowercase();
         let has = |words: &[&str]| words.iter().any(|word| text.contains(word));
         if has(&[
+            "tribal", "jungle", "savage", "ritual", "island", "karamja", "wild",
+        ]) {
+            Self::Tribal
+        } else if has(&[
             "battle", "combat", "fight", "boss", "war", "raid", "arena", "duel", "pvp", "clash",
             "siege", "skirmish",
         ]) {
@@ -100,10 +104,6 @@ impl Mood {
             "tragic",
         ]) {
             Self::Sad
-        } else if has(&[
-            "tribal", "jungle", "savage", "ritual", "island", "karamja", "wild",
-        ]) {
-            Self::Tribal
         } else if has(&[
             "desert",
             "sand",
@@ -271,7 +271,7 @@ impl Palette {
             },
             Mood::Tribal => Self {
                 lead: 75,
-                pad: 89,
+                pad: 52,
                 bass: 32,
                 arp: 12,
                 sparkle: 14,
@@ -647,8 +647,10 @@ fn add_drums(
         }
         match mood {
             Mood::Tribal => {
+                song.add_note(base(36, bar_start, 0.5, 100));
                 song.add_note(base(41, bar_start, 0.5, 92));
                 song.add_note(base(45, bar_start + 1.5, 0.5, 78));
+                song.add_note(base(36, bar_start + 2.0, 0.5, 96));
                 song.add_note(base(41, bar_start + 2.0, 0.5, 88));
                 song.add_note(base(45, bar_start + 3.0, 0.5, 74));
                 for step in 0..8 {
@@ -883,6 +885,7 @@ fn parse_prompt_key(prompt: &str) -> Option<String> {
             .get(index + 1)
             .copied()
             .unwrap_or("")
+            .trim_matches(|c: char| !c.is_ascii_alphabetic())
             .to_ascii_lowercase();
         if matches!(
             next.as_str(),
@@ -1231,6 +1234,16 @@ mod tests {
         assert_eq!(composed.mood, "mysterious");
         assert_eq!(composed.song.key, "A minor");
         assert!(composed.song.tags.contains(&"minor".to_string()));
+    }
+
+    #[test]
+    fn tribal_arena_wins_over_the_generic_arena_keyword() {
+        let composed = compose(options(
+            "tribal war drum arena for character selection in E dorian, 128 bpm",
+        ));
+        assert_eq!(composed.mood, "tribal");
+        assert_eq!(composed.song.key, "E dorian");
+        assert!((composed.song.bpm - 128.0).abs() < 0.01);
     }
 
     #[test]

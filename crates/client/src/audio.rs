@@ -327,7 +327,7 @@ impl Audio {
             }
         };
         sink.set_volume(0.0);
-        if !append_track(&sink, cache, &key, self) {
+        if !self.append_pick(&sink, cache, pick) {
             return false;
         }
         // Keep the outgoing bed alive long enough to crossfade to an edited
@@ -394,7 +394,7 @@ impl Audio {
             }
         };
         sink.set_volume(0.0);
-        if !append_track(&sink, cache, &key, self) {
+        if !self.append_pick(&sink, cache, pick) {
             return false;
         }
         self.combat_sink = Some(sink);
@@ -402,6 +402,39 @@ impl Audio {
         self.combat_volume = 0.0;
         tracing::info!("music: combat layer {}", pick.name);
         true
+    }
+
+    /// Append a pick's file, or fall back to its cache track when a rendered
+    /// WAV is missing. The requested key is kept for change detection, so a
+    /// missing file is retried only when its mtime later appears.
+    fn append_pick(
+        &mut self,
+        sink: &rodio::Sink,
+        cache: &rift_cache::Cache,
+        pick: &TrackPick,
+    ) -> bool {
+        let key = pick.key();
+        if append_track(sink, cache, &key, self) {
+            return true;
+        }
+        let TrackKey::File(_) = &key else {
+            return false;
+        };
+        if pick.track == 0 {
+            return false;
+        }
+        let fallback = TrackKey::Cache(pick.index, pick.track);
+        if append_track(sink, cache, &fallback, self) {
+            tracing::warn!(
+                "music: {} missing; using cache fallback {}:{}",
+                pick.name,
+                pick.index,
+                pick.track
+            );
+            true
+        } else {
+            false
+        }
     }
 
     /// Decode the combat track ahead of the first fight.
@@ -551,13 +584,13 @@ fn append_track(
         }
         TrackKey::File(path) => {
             let Some(path) = resolve_music_file(path) else {
-                tracing::warn!("music: missing rendered track {path}");
+                tracing::debug!("music: missing rendered track {path}");
                 return false;
             };
             let file = match File::open(&path) {
                 Ok(file) => file,
                 Err(err) => {
-                    tracing::warn!("music: cannot open {}: {err}", path.display());
+                    tracing::debug!("music: cannot open {}: {err}", path.display());
                     return false;
                 }
             };
@@ -567,7 +600,7 @@ fn append_track(
                     true
                 }
                 Err(err) => {
-                    tracing::warn!("music: cannot decode {}: {err}", path.display());
+                    tracing::debug!("music: cannot decode {}: {err}", path.display());
                     false
                 }
             }

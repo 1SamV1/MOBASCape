@@ -1,6 +1,6 @@
 {
   "menu": { "index": 6, "track": 0, "name": "Born to Do This" },
-  "select": { "index": 6, "track": 16, "name": "Scape Main" },
+  "select": { "index": 6, "track": 16, "name": "Tribal Arena", "gain": 0.0, "file": ".cache/music/audio/tribal_arena_select.wav", "bank": "osrs" },
   "match_track": { "index": 6, "track": 362, "name": "Karamja Jam" },
   "combat": { "index": 6, "track": 24, "name": "Attack 1" },
   "victory": { "index": 6, "track": 528, "name": "Victory is Mine" },

@@ -1,4 +1,54 @@
 {
   "version": 1,
-  "songs": []
+  "songs": [
+    {
+      "id": "tribal_arena_select",
+      "title": "Tribal Arena",
+      "category": "osrs",
+      "bank": "osrs",
+      "kind": "midi",
+      "midi": "data/music/midi/tribal_arena_select.mid",
+      "audio": ".cache/music/audio/tribal_arena_select.wav",
+      "source": null,
+      "bpm": 128.0,
+      "key": "E dorian",
+      "duration": 45.35,
+      "tags": [
+        "tribal",
+        "dorian",
+        "osrs",
+        "loop"
+      ],
+      "prompt": "tribal war drum arena for character selection in E dorian, 128 bpm, 24 bars, looping, marimba, pan flute, low choir",
+      "seed": 15433626194366445388,
+      "loops": true,
+      "sections": [
+        {
+          "name": "intro",
+          "start": 0.0,
+          "end": 8.0,
+          "intensity": 0.45
+        },
+        {
+          "name": "verse",
+          "start": 8.0,
+          "end": 36.0,
+          "intensity": 0.72
+        },
+        {
+          "name": "chorus",
+          "start": 36.0,
+          "end": 64.0,
+          "intensity": 0.86
+        },
+        {
+          "name": "climax",
+          "start": 64.0,
+          "end": 96.0,
+          "intensity": 0.98
+        }
+      ],
+      "created": 1796454987
+    }
+  ]
 }
