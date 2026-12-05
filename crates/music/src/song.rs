@@ -249,7 +249,11 @@ impl Song {
                 bank: note.bank,
                 percussion: note.percussion,
                 notes: 0,
-                category: category_for_program(note.program).as_str().into(),
+                category: if note.percussion {
+                    "percussion".into()
+                } else {
+                    category_for_program(note.program).as_str().into()
+                },
             });
             part.notes += 1;
         }

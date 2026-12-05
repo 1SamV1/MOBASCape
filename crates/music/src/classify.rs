@@ -85,6 +85,7 @@ pub enum Timbre {
     Brass,
     Reed,
     Flute,
+    Timpani,
     Lead,
     Pad,
     Percussion,
@@ -104,6 +105,7 @@ impl Timbre {
             Self::Brass => "brass",
             Self::Reed => "reed",
             Self::Flute => "flute",
+            Self::Timpani => "timpani",
             Self::Lead => "lead",
             Self::Pad => "pad",
             Self::Percussion => "percussion",
@@ -124,7 +126,8 @@ pub fn category_for_program(program: u8) -> Timbre {
         16..=23 => Timbre::Organ,
         24..=31 => Timbre::Pluck,
         32..=39 => Timbre::Bass,
-        40..=47 => Timbre::Strings,
+        40..=46 => Timbre::Strings,
+        47 => Timbre::Timpani,
         48..=51 => Timbre::Strings,
         52..=55 => Timbre::Choir,
         56..=63 => Timbre::Brass,
@@ -156,6 +159,7 @@ mod tests {
     fn osrs_timbres_are_stable() {
         assert_eq!(category_for_program(24), Timbre::Pluck);
         assert_eq!(category_for_program(48), Timbre::Strings);
+        assert_eq!(category_for_program(47), Timbre::Timpani);
         assert_eq!(category_for_program(73), Timbre::Flute);
         assert_eq!(category_for_program(89), Timbre::Pad);
     }

@@ -1,0 +1,1933 @@
+//! Long-form song description analysis.
+//!
+//! A prompt may be a single line ("mysterious crypt in A minor, 24 bars") or a
+//! full programme note with a title, tempo, key, seven labelled sections,
+//! timings, chord progressions and an orchestration table. This module turns
+//! that prose into structured data the arranger can use:
+//!
+//! - title, tempo, key, time signature, loop flag;
+//! - sections with bar counts, clock ranges, energy and structural kind;
+//! - chord progressions written as symbols (`Gm9`, `Cmaj7/G`) or roman
+//!   numerals (`I – iv – V7 – vi`);
+//! - the General MIDI instruments named in the text.
+//!
+//! The parser is deliberately conservative. It prefers sequences that look
+//! like harmony lines over isolated note letters in prose, so an arch-form
+//! label such as `A – B – C – D – C' – B' – A'` is not mistaken for a chord
+//! progression.
+
+use serde::{Deserialize, Serialize};
+
+use crate::song::TimeSignature;
+use crate::theory::{self, Chord, Mode};
+
+/// Structural role used by the arranger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SectionKind {
+    Cadenza,
+    Exposition,
+    Theme,
+    Bridge,
+    Climax,
+    Reprise,
+    Intro,
+    Verse,
+    Chorus,
+    Turnaround,
+    Outro,
+    Unknown,
+}
+
+impl SectionKind {
+    pub fn base_energy(self) -> f32 {
+        match self {
+            Self::Cadenza => 0.28,
+            Self::Exposition => 0.55,
+            Self::Theme => 0.72,
+            Self::Bridge => 0.62,
+            Self::Climax => 0.95,
+            Self::Reprise => 0.62,
+            Self::Intro => 0.45,
+            Self::Verse => 0.65,
+            Self::Chorus => 0.80,
+            Self::Turnaround => 0.50,
+            Self::Outro => 0.35,
+            Self::Unknown => 0.60,
+        }
+    }
+
+    pub fn is_cadenza(self) -> bool {
+        matches!(self, Self::Cadenza)
+    }
+
+    pub fn is_climax(self) -> bool {
+        matches!(self, Self::Climax)
+    }
+}
+
+/// Coarse role used by the arranger. The MIDI program still carries the exact
+/// timbre; the role decides whether the instrument plays melody, harmony,
+/// arpeggios, bass, pads or percussion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InstrumentRole {
+    Lead,
+    Harmony,
+    Arp,
+    Bass,
+    Pad,
+    Choir,
+    Percussion,
+    Timpani,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Instrument {
+    pub name: String,
+    pub program: u8,
+    pub role: InstrumentRole,
+    /// GM percussion key for a single percussion sound. `None` for melodic
+    /// instruments. A value of `0` marks a full drum kit.
+    #[serde(default)]
+    pub percussion: Option<u8>,
+}
+
+impl Instrument {
+    pub fn melodic(name: &str, program: u8, role: InstrumentRole) -> Self {
+        Self {
+            name: name.into(),
+            program,
+            role,
+            percussion: None,
+        }
+    }
+
+    pub fn percussion(name: &str, key: u8) -> Self {
+        Self {
+            name: name.into(),
+            program: 0,
+            role: InstrumentRole::Percussion,
+            percussion: Some(key),
+        }
+    }
+
+    pub fn is_percussion(&self) -> bool {
+        self.role == InstrumentRole::Percussion
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DescribedSection {
+    /// Short label such as `A`, `B`, `C'` or `Intro`.
+    pub label: String,
+    /// Human-readable section name, e.g. `Opening Cadenza`.
+    pub name: String,
+    pub kind: SectionKind,
+    pub text: String,
+    #[serde(default)]
+    pub start_seconds: Option<f64>,
+    #[serde(default)]
+    pub end_seconds: Option<f64>,
+    /// A bar count written in the section header.
+    #[serde(default)]
+    pub stated_bars: Option<u32>,
+    /// Final bar count chosen after comparing the header with its clock range.
+    pub bars: u32,
+    /// Chords explicitly written for this section.
+    #[serde(default)]
+    pub chords: Vec<Chord>,
+    /// Instruments named in this section. Empty means "use the global palette".
+    #[serde(default)]
+    pub instruments: Vec<Instrument>,
+    pub energy: f32,
+    #[serde(default)]
+    pub no_percussion: bool,
+    #[serde(default)]
+    pub no_strings: bool,
+}
+
+impl DescribedSection {
+    pub fn title(&self) -> String {
+        if self.name.is_empty() || self.name.eq_ignore_ascii_case(&self.label) {
+            self.label.clone()
+        } else {
+            format!("{} - {}", self.label, self.name)
+        }
+    }
+}
+
+/// Everything the description parser could understand.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Description {
+    pub title: Option<String>,
+    pub bpm: Option<f64>,
+    pub key: Option<String>,
+    pub time_signature: TimeSignature,
+    pub duration_seconds: Option<f64>,
+    /// Explicit bar count when there are no labelled sections.
+    #[serde(default)]
+    pub bars: Option<u32>,
+    pub sections: Vec<DescribedSection>,
+    /// Strongest progression found anywhere in the text.
+    pub chords: Vec<Chord>,
+    /// Every progression-like chord sequence found, longest/highest scoring
+    /// first. The arranger uses this as a vocabulary for modal mixture.
+    pub progressions: Vec<Vec<Chord>>,
+    pub instruments: Vec<Instrument>,
+    pub loops: bool,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PromptAnalysis {
+    pub title: Option<String>,
+    pub bpm: Option<f64>,
+    pub key: Option<String>,
+    pub bars: Option<u32>,
+    pub duration_seconds: Option<f64>,
+    pub sections: usize,
+    pub instruments: Vec<String>,
+    pub chords: Vec<String>,
+    pub loops: bool,
+    pub summary: String,
+}
+
+impl Description {
+    /// True when the prompt looks like a programme note rather than a one-line
+    /// style request.
+    pub fn is_long_form(&self) -> bool {
+        self.sections.len() >= 2
+            || self
+                .progressions
+                .iter()
+                .any(|progression| progression.len() >= 3)
+            || self.instruments.len() >= 5
+    }
+
+    pub fn total_bars(&self) -> Option<u32> {
+        if self.sections.is_empty() {
+            return self.bars;
+        }
+        let bars: u32 = self.sections.iter().map(|section| section.bars).sum();
+        (bars > 0).then_some(bars)
+    }
+
+    pub fn beats_per_bar(&self) -> f64 {
+        self.time_signature.beats_per_bar()
+    }
+
+    /// Wall-clock duration from the chosen bars, or the explicit duration when
+    /// no section bars were found.
+    pub fn estimated_seconds(&self) -> Option<f64> {
+        if let Some(bars) = self.total_bars() {
+            let bpm = self.bpm.unwrap_or(crate::compose::DEFAULT_BPM).max(1.0);
+            return Some(bars as f64 * self.beats_per_bar() * 60.0 / bpm);
+        }
+        self.duration_seconds
+    }
+
+    pub fn analysis(&self) -> PromptAnalysis {
+        PromptAnalysis {
+            title: self.title.clone(),
+            bpm: self.bpm,
+            key: self.key.clone(),
+            bars: self.total_bars(),
+            duration_seconds: self.estimated_seconds(),
+            sections: self.sections.len(),
+            instruments: self
+                .instruments
+                .iter()
+                .map(|instrument| instrument.name.clone())
+                .collect(),
+            chords: self.chords.iter().map(|chord| chord.display()).collect(),
+            loops: self.loops,
+            summary: self.summary.clone(),
+        }
+    }
+
+    fn refresh_summary(&mut self) {
+        let mut parts = Vec::new();
+        if let Some(bpm) = self.bpm {
+            parts.push(format!("{bpm:.0} BPM"));
+        }
+        if let Some(key) = &self.key {
+            parts.push(key.clone());
+        }
+        if let Some(bars) = self.total_bars() {
+            parts.push(format!("{bars} bars"));
+        }
+        if let Some(seconds) = self.estimated_seconds() {
+            parts.push(format_clock(seconds));
+        }
+        if !self.sections.is_empty() {
+            parts.push(format!("{} sections", self.sections.len()));
+        }
+        if !self.instruments.is_empty() {
+            parts.push(format!("{} instruments", self.instruments.len()));
+        }
+        if !self.chords.is_empty() {
+            let names: Vec<String> = self.chords.iter().take(6).map(Chord::display).collect();
+            parts.push(format!("chords {}", names.join(" · ")));
+        }
+        self.summary = parts.join(" · ");
+    }
+}
+
+/// Analyze a prompt. This never fails; unrecognised prose simply leaves fields
+/// empty so the composer can fall back to its mood defaults.
+pub fn analyze(prompt: &str) -> Description {
+    let text = prompt.replace("\r\n", "\n").replace('\r', "\n");
+    let title = detect_title(&text);
+    let bpm = detect_bpm(&text);
+    let time_signature = detect_time_signature(&text);
+    let instruments = detect_instruments(&text);
+    let loops = detect_loops(&text);
+    let duration_target = detect_duration(&text);
+
+    let mut sections = detect_sections(&text);
+    let mut progressions = Vec::new();
+    let mut vocabulary = Vec::new();
+
+    for section in &sections {
+        if let Some(progression) = extract_progression(&section.text, "") {
+            progressions.push(progression.clone());
+            for chord in &progression {
+                push_unique_chord(&mut vocabulary, chord.clone());
+            }
+        }
+    }
+    // Global extraction also catches progressions in a summary paragraph that
+    // is not inside a labelled section.
+    for progression in extract_all_progressions(&text, "") {
+        if !progressions.iter().any(|existing| existing == &progression) {
+            progressions.push(progression);
+        }
+    }
+    progressions.sort_by_key(|progression| std::cmp::Reverse(progression.len()));
+    for progression in &progressions {
+        for chord in progression {
+            push_unique_chord(&mut vocabulary, chord.clone());
+        }
+    }
+
+    for chord in collect_chord_vocabulary(&text, "") {
+        push_unique_chord(&mut vocabulary, chord);
+    }
+
+    let key = detect_key(&text)
+        .or_else(|| infer_key_from_chords(&vocabulary))
+        .or_else(|| infer_key_from_chords(&progressions.first().cloned().unwrap_or_default()));
+
+    // Re-score progressions now that the key is known: roman numerals need the
+    // key to become concrete chords.
+    if let Some(key) = &key {
+        let mut rescored = Vec::new();
+        for section in &mut sections {
+            if let Some(progression) = extract_progression(&section.text, key) {
+                section.chords = progression.clone();
+                rescored.push(progression);
+            } else {
+                section.chords.clear();
+            }
+        }
+        let mut all = rescored;
+        for progression in extract_all_progressions(&text, key) {
+            if !all.iter().any(|existing| existing == &progression) {
+                all.push(progression);
+            }
+        }
+        all.sort_by_key(|progression| std::cmp::Reverse(progression.len()));
+        progressions = all;
+        vocabulary.clear();
+        for progression in &progressions {
+            for chord in progression {
+                push_unique_chord(&mut vocabulary, chord.clone());
+            }
+        }
+        for chord in collect_chord_vocabulary(&text, key) {
+            push_unique_chord(&mut vocabulary, chord);
+        }
+    }
+
+    let beats_per_bar = time_signature.beats_per_bar();
+    finalize_section_bars(&mut sections, bpm, beats_per_bar, duration_target);
+    let total_bars = sections.iter().map(|section| section.bars).sum::<u32>();
+
+    let duration_seconds = sections
+        .iter()
+        .filter_map(|section| section.end_seconds)
+        .fold(0.0, f64::max)
+        .max(duration_target.unwrap_or(0.0));
+    let duration_seconds = (duration_seconds > 0.0).then_some(duration_seconds);
+    let global_bars = if sections.is_empty() {
+        detect_bars(&text)
+    } else {
+        None
+    };
+
+    let has_percussion = instruments.iter().any(Instrument::is_percussion);
+    let mut description = Description {
+        title,
+        bpm,
+        key,
+        time_signature,
+        duration_seconds,
+        bars: global_bars,
+        sections,
+        chords: vocabulary,
+        progressions,
+        instruments,
+        loops,
+        summary: String::new(),
+    };
+    if total_bars == 0
+        && let Some(duration) = duration_seconds
+    {
+        // No section bars: keep the target duration as a fallback signal.
+        description.duration_seconds = Some(duration);
+    }
+    if !description.loops && !has_percussion {
+        // Instrumental programme notes often loop implicitly. Only infer this
+        // when the text is long-form, so short prompts keep the generic rule.
+        description.loops = text.to_ascii_lowercase().contains("seamless");
+    }
+    description.refresh_summary();
+    description
+}
+
+fn finalize_section_bars(
+    sections: &mut [DescribedSection],
+    bpm: Option<f64>,
+    beats_per_bar: f64,
+    duration_target: Option<f64>,
+) {
+    if sections.is_empty() {
+        return;
+    }
+    let bpm = bpm.unwrap_or(crate::compose::DEFAULT_BPM).max(1.0);
+    let seconds_per_bar = 60.0 / bpm * beats_per_bar.max(1.0);
+    let target_bars =
+        duration_target.map(|seconds| (seconds / seconds_per_bar).round().max(4.0) as u32);
+
+    let mut bars: Vec<u32> = sections
+        .iter()
+        .map(|section| {
+            let from_time = match (section.start_seconds, section.end_seconds) {
+                (Some(start), Some(end)) if end > start => {
+                    Some(((end - start) / seconds_per_bar).round().max(1.0) as u32)
+                }
+                _ => None,
+            };
+            match (section.stated_bars, from_time) {
+                (Some(stated), Some(timed)) => {
+                    if stated.abs_diff(timed) <= 3 {
+                        timed
+                    } else {
+                        stated
+                    }
+                }
+                (Some(stated), None) => stated,
+                (None, Some(timed)) => timed,
+                (None, None) => 0,
+            }
+        })
+        .collect();
+
+    let known_total: u32 = bars.iter().sum();
+    let missing: Vec<usize> = bars
+        .iter()
+        .enumerate()
+        .filter_map(|(index, value)| (*value == 0).then_some(index))
+        .collect();
+    if !missing.is_empty() {
+        let fallback = known_total + missing.len() as u32 * 8;
+        let remaining = target_bars
+            .unwrap_or(fallback)
+            .saturating_sub(known_total)
+            .max(missing.len() as u32);
+        let each = remaining / missing.len() as u32;
+        let mut extra = remaining % missing.len() as u32;
+        for index in missing {
+            bars[index] = each + u32::from(extra > 0);
+            extra = extra.saturating_sub(1);
+        }
+    } else if target_bars.is_some() {
+        let has_clock_ranges = sections
+            .iter()
+            .any(|section| section.start_seconds.is_some() && section.end_seconds.is_some());
+        if !has_clock_ranges
+            && known_total > 0
+            && let Some(target) = target_bars
+            && known_total.abs_diff(target) > 2
+        {
+            // The text gave bar counts but no clock ranges; a total
+            // duration is a useful sanity check. Scale proportionally.
+            let mut assigned = 0u32;
+            let count = bars.len();
+            for (index, bar) in bars.iter_mut().enumerate() {
+                let scaled = if index + 1 == count {
+                    target.saturating_sub(assigned).max(1)
+                } else {
+                    ((*bar as f64 / known_total as f64) * target as f64)
+                        .round()
+                        .max(1.0) as u32
+                };
+                *bar = scaled;
+                assigned += scaled;
+            }
+        }
+    }
+
+    for (section, bar) in sections.iter_mut().zip(bars) {
+        section.bars = bar.max(1);
+    }
+    let total: u32 = sections.iter().map(|section| section.bars).sum();
+    if total < 4
+        && let Some(last) = sections.last_mut()
+    {
+        last.bars += 4 - total;
+    }
+}
+
+fn detect_title(text: &str) -> Option<String> {
+    let first = text.lines().find(|line| !line.trim().is_empty())?.trim();
+    let trimmed = first.trim_start_matches(['•', '-', '*', '#', ' ', '\t']);
+    if let Some(title) = quoted_title(trimmed) {
+        return Some(title);
+    }
+    for marker in [" is ", " was ", " - ", " — ", " – "] {
+        if let Some(index) = trimmed.find(marker) {
+            let candidate = trimmed[..index].trim();
+            if plausible_title(candidate) {
+                return Some(clean_title(candidate));
+            }
+        }
+    }
+    for marker in [" in ", " at ", " with ", " about ", " for "] {
+        if let Some(index) = trimmed.find(marker) {
+            let candidate = trimmed[..index].trim();
+            if plausible_title(candidate) && candidate.split_whitespace().count() <= 6 {
+                return Some(title_case_phrase(&clean_title(candidate)));
+            }
+        }
+    }
+    if plausible_title(trimmed)
+        && trimmed.chars().count() <= 70
+        && trimmed.split_whitespace().count() <= 7
+        && !trimmed.contains([',', ';', ':', '(', ')'])
+        && !trimmed.chars().any(|ch| ch.is_ascii_digit())
+    {
+        return Some(clean_title(trimmed));
+    }
+    None
+}
+
+fn title_case_phrase(text: &str) -> String {
+    if text.chars().any(|ch| ch.is_ascii_uppercase()) {
+        return text.to_string();
+    }
+    const SMALL: [&str; 8] = ["a", "an", "and", "for", "in", "of", "on", "the"];
+    text.split_whitespace()
+        .enumerate()
+        .map(|(index, word)| {
+            if index > 0 && SMALL.contains(&word) {
+                word.to_string()
+            } else {
+                let mut chars = word.chars();
+                match chars.next() {
+                    Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                    None => String::new(),
+                }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn quoted_title(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    for marker in ["titled ", "called ", "title:"] {
+        let Some(index) = lower.find(marker) else {
+            continue;
+        };
+        let rest = text[index + marker.len()..].trim();
+        let rest = rest.trim_start_matches(['"', '\'', '“', '‘', ' ']);
+        let end = rest
+            .find(['"', '\'', '”', '’', '.', ',', ';', '\n'])
+            .unwrap_or(rest.len());
+        let candidate = rest[..end].trim();
+        if plausible_title(candidate) {
+            return Some(clean_title(candidate));
+        }
+    }
+    None
+}
+
+fn plausible_title(text: &str) -> bool {
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > 70 {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase();
+    if lower.starts_with("compose")
+        || lower.starts_with("create")
+        || lower.starts_with("make")
+        || lower.starts_with("write")
+        || lower.starts_with("a song")
+        || lower.starts_with("the song")
+        || lower.starts_with("section")
+    {
+        return false;
+    }
+    text.chars().any(|ch| ch.is_alphabetic())
+}
+
+fn clean_title(text: &str) -> String {
+    text.trim()
+        .trim_matches(|ch: char| {
+            matches!(
+                ch,
+                '"' | '\'' | '“' | '”' | '‘' | '’' | '.' | ',' | ';' | ':' | '•' | '-'
+            )
+        })
+        .trim()
+        .to_string()
+}
+
+fn detect_bpm(text: &str) -> Option<f64> {
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    for (index, token) in tokens.iter().enumerate() {
+        let cleaned = token.trim_matches(|ch: char| !ch.is_ascii_digit() && ch != '.');
+        let Ok(value) = cleaned.parse::<f64>() else {
+            continue;
+        };
+        if !(20.0..=300.0).contains(&value) {
+            continue;
+        }
+        let next = tokens
+            .get(index + 1)
+            .copied()
+            .unwrap_or("")
+            .trim_matches(|ch: char| !ch.is_ascii_alphabetic())
+            .to_ascii_lowercase();
+        let this = token.to_ascii_lowercase();
+        let previous = index
+            .checked_sub(1)
+            .and_then(|index| tokens.get(index))
+            .copied()
+            .unwrap_or("")
+            .trim_matches(|ch: char| !ch.is_ascii_alphabetic())
+            .to_ascii_lowercase();
+        if next.starts_with("bpm")
+            || this.contains("bpm")
+            || (previous == "tempo" && next.is_empty())
+            || (previous == "at" && next.is_empty())
+        {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn detect_time_signature(text: &str) -> TimeSignature {
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    for token in tokens {
+        let cleaned = token.trim_matches(|ch: char| !ch.is_ascii_digit() && ch != '/');
+        let Some((numerator, denominator)) = cleaned.split_once('/') else {
+            continue;
+        };
+        let (Ok(numerator), Ok(denominator)) = (numerator.parse::<u8>(), denominator.parse::<u8>())
+        else {
+            continue;
+        };
+        if (1..=16).contains(&numerator) && matches!(denominator, 2 | 4 | 8 | 16) {
+            return TimeSignature {
+                numerator,
+                denominator,
+            };
+        }
+    }
+    TimeSignature::default()
+}
+
+fn detect_loops(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("loop")
+        || lower.contains("restarts seamlessly")
+        || lower.contains("seamless loop")
+}
+
+fn detect_duration(text: &str) -> Option<f64> {
+    let lower = text.to_ascii_lowercase();
+    // "5 minutes and 28 seconds"
+    if let Some(value) = duration_from_words(&lower) {
+        return Some(value);
+    }
+    // A standalone clock such as 5:28, but not the 0:35 in a section range.
+    let clocks = clock_values(text);
+    clocks
+        .into_iter()
+        .map(|(_, seconds)| seconds)
+        .reduce(f64::max)
+}
+
+fn duration_from_words(lower: &str) -> Option<f64> {
+    let words: Vec<&str> = lower
+        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != ':')
+        .filter(|word| !word.is_empty())
+        .collect();
+    for (index, word) in words.iter().enumerate() {
+        let Ok(minutes) = word.parse::<f64>() else {
+            continue;
+        };
+        let next = words.get(index + 1).copied().unwrap_or("");
+        if !next.starts_with("minute") {
+            continue;
+        }
+        let mut seconds = 0.0;
+        if let Some(and_index) = words[index..]
+            .iter()
+            .position(|word| *word == "and")
+            .map(|offset| index + offset)
+        {
+            if let Some(value) = words
+                .get(and_index + 1)
+                .and_then(|word| word.parse::<f64>().ok())
+            {
+                if words
+                    .get(and_index + 2)
+                    .is_some_and(|word| word.starts_with("second"))
+                {
+                    seconds = value;
+                }
+            }
+        }
+        return Some(minutes * 60.0 + seconds);
+    }
+    None
+}
+
+fn clock_values(text: &str) -> Vec<(usize, f64)> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = text.chars().collect();
+    let mut index = 0;
+    while index < chars.len() {
+        if !chars[index].is_ascii_digit() {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < chars.len() && chars[index].is_ascii_digit() {
+            index += 1;
+        }
+        if index >= chars.len() || chars[index] != ':' {
+            continue;
+        }
+        let first_text: String = chars[start..index].iter().collect();
+        let Ok(first) = first_text.parse::<f64>() else {
+            continue;
+        };
+        index += 1;
+        let seconds_start = index;
+        while index < chars.len() && chars[index].is_ascii_digit() {
+            index += 1;
+        }
+        if index == seconds_start {
+            continue;
+        }
+        let second_text: String = chars[seconds_start..index].iter().collect();
+        let Ok(second) = second_text.parse::<f64>() else {
+            continue;
+        };
+        let seconds = if index < chars.len()
+            && chars[index] == ':'
+            && chars.get(index + 1).is_some_and(char::is_ascii_digit)
+        {
+            index += 1;
+            let third_start = index;
+            while index < chars.len() && chars[index].is_ascii_digit() {
+                index += 1;
+            }
+            let third_text: String = chars[third_start..index].iter().collect();
+            let Ok(third) = third_text.parse::<f64>() else {
+                continue;
+            };
+            first * 3600.0 + second * 60.0 + third
+        } else {
+            first * 60.0 + second
+        };
+        out.push((start, seconds));
+    }
+    out
+}
+
+fn detect_key(text: &str) -> Option<String> {
+    let normalized = text.replace(['♭'], "b").replace(['♯'], "#");
+    let tokens: Vec<&str> = normalized
+        .split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';' | ':' | '(' | ')' | '.'))
+        .filter(|token| !token.is_empty())
+        .collect();
+    let mut best: Option<(i32, String)> = None;
+    for (index, token) in tokens.iter().enumerate() {
+        let Some(root) = theory::parse_note_exact(token) else {
+            continue;
+        };
+        let mut mode_end = index + 1;
+        let mut mode_words = Vec::new();
+        while let Some(word) = tokens.get(mode_end) {
+            let clean = word
+                .trim_matches(|ch: char| !ch.is_ascii_alphabetic())
+                .to_ascii_lowercase();
+            if matches!(
+                clean.as_str(),
+                "natural"
+                    | "harmonic"
+                    | "melodic"
+                    | "major"
+                    | "minor"
+                    | "dorian"
+                    | "phrygian"
+                    | "lydian"
+                    | "mixolydian"
+                    | "locrian"
+                    | "aeolian"
+                    | "ionian"
+            ) {
+                mode_words.push(clean);
+                mode_end += 1;
+                if mode_words.len() == 2 {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        let Some(mode) = Mode::parse(&mode_words.join(" ")) else {
+            continue;
+        };
+        let previous = index
+            .checked_sub(1)
+            .and_then(|index| tokens.get(index))
+            .copied()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let after = tokens
+            .get(mode_end)
+            .copied()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let mut score = 10;
+        if previous == "in" || previous == "key" || previous == "tonic" {
+            score += 30;
+        }
+        if matches!(
+            after.as_str(),
+            "pedal" | "key" | "tonic" | "harmony" | "mode" | "based" | "feel"
+        ) {
+            score += 20;
+        }
+        if matches!(
+            mode,
+            Mode::Dorian | Mode::Phrygian | Mode::Lydian | Mode::Mixolydian | Mode::Locrian
+        ) {
+            score += 5;
+        }
+        // Preserve the spelling in the text (F# major stays F#, not Gb).
+        let mut chars = token.chars();
+        let candidate = match chars.next() {
+            Some(first) => format!(
+                "{}{} {}",
+                first.to_ascii_uppercase(),
+                chars.as_str(),
+                mode.name()
+            ),
+            None => theory::key_name(root, mode),
+        };
+        if best
+            .as_ref()
+            .is_none_or(|(best_score, _)| score > *best_score)
+        {
+            best = Some((score, candidate));
+        }
+    }
+    best.map(|(_, key)| key)
+}
+
+fn infer_key_from_chords(chords: &[Chord]) -> Option<String> {
+    let first = chords.first()?;
+    let mode = if first.is_minor() {
+        Mode::Minor
+    } else {
+        Mode::Major
+    };
+    Some(theory::key_name(first.root, mode))
+}
+
+fn detect_sections(text: &str) -> Vec<DescribedSection> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut starts: Vec<(usize, usize, String, String)> = Vec::new();
+    for (line_index, line) in lines.iter().enumerate() {
+        if let Some((char_index, label, name)) = section_marker(line) {
+            starts.push((line_index, char_index, label, name));
+        }
+    }
+
+    if starts.is_empty() {
+        // A one-paragraph programme note may put every "Section A:" marker on
+        // one line. Fall back to scanning the flattened text.
+        let markers = section_marker_positions(text);
+        if markers.len() >= 2 {
+            let mut out = Vec::new();
+            for (index, (start, end, label, name)) in markers.iter().enumerate() {
+                let next = markers
+                    .get(index + 1)
+                    .map(|(next_start, _, _, _)| *next_start)
+                    .unwrap_or(text.len());
+                let section_text = text[*start..next].trim().to_string();
+                let header = text[*start..*end].to_string();
+                out.push(make_section(label, name, &section_text, &header));
+            }
+            return out;
+        }
+        return Vec::new();
+    }
+
+    let mut out = Vec::new();
+    for (index, (line_index, char_index, label, name)) in starts.iter().enumerate() {
+        let next_line = starts
+            .get(index + 1)
+            .map(|(next_line, _, _, _)| *next_line)
+            .unwrap_or(lines.len());
+        let mut section_text = String::new();
+        if *line_index < lines.len() {
+            let first = &lines[*line_index][*char_index..];
+            section_text.push_str(first);
+            section_text.push('\n');
+        }
+        for line in lines.iter().take(next_line).skip(*line_index + 1) {
+            if is_top_level_heading(line) {
+                break;
+            }
+            section_text.push_str(line);
+            section_text.push('\n');
+        }
+        let header = lines
+            .get(*line_index)
+            .map(|line| line[*char_index..].to_string())
+            .unwrap_or_default();
+        out.push(make_section(label, name, section_text.trim(), &header));
+    }
+    out
+}
+
+fn labelled_section_marker(line: &str) -> Option<(usize, String, String)> {
+    let lower = line.to_ascii_lowercase();
+    for token in ["-section", " section"] {
+        let mut start = 0;
+        while let Some(index) = lower[start..].find(token) {
+            let absolute = start + index;
+            let label_index = absolute.saturating_sub(1);
+            let label = line[label_index..].chars().next()?;
+            let before_index = label_index.saturating_sub(1);
+            let before = line[..before_index].chars().next_back();
+            let boundary = before.is_none_or(|ch| {
+                ch.is_whitespace() || matches!(ch, '/' | '•' | '-' | '–' | '—' | ':')
+            });
+            if label.is_ascii_uppercase() && boundary {
+                let name = line[..label_index]
+                    .trim()
+                    .trim_end_matches(['/', '-', '–', '—', '•'])
+                    .trim()
+                    .to_string();
+                return Some((label_index, label.to_string(), name));
+            }
+            start = absolute + token.len();
+        }
+    }
+    None
+}
+
+fn is_top_level_heading(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.starts_with('#') {
+        return true;
+    }
+    let mut chars = trimmed.chars().peekable();
+    let mut digits = 0;
+    while chars.peek().is_some_and(char::is_ascii_digit) {
+        chars.next();
+        digits += 1;
+    }
+    digits > 0 && chars.next() == Some('.')
+}
+
+fn section_marker(line: &str) -> Option<(usize, String, String)> {
+    let lower = line.to_ascii_lowercase();
+    if let Some(index) = lower.find("section ") {
+        let rest = &line[index + "section ".len()..];
+        let (label, name) = split_section_header(rest);
+        if !label.is_empty() {
+            return Some((index, label, name));
+        }
+    }
+    if let Some(marker) = labelled_section_marker(line) {
+        return Some(marker);
+    }
+
+    let trimmed = line.trim_start_matches(|ch: char| {
+        matches!(ch, '•' | '-' | '*' | '#' | ' ' | '\t') || ch.is_ascii_digit() || ch == '.'
+    });
+    let lower = trimmed.to_ascii_lowercase();
+    const HEADS: [&str; 16] = [
+        "intro",
+        "opening",
+        "verse",
+        "chorus",
+        "theme",
+        "bridge",
+        "climax",
+        "exposition",
+        "reprise",
+        "recapitulation",
+        "cadenza",
+        "interlude",
+        "turnaround",
+        "outro",
+        "coda",
+        "closing",
+    ];
+    for head in HEADS {
+        let Some(after) = lower.strip_prefix(head) else {
+            continue;
+        };
+        let after = after.chars().next();
+        if after.is_none_or(|ch| {
+            ch.is_whitespace() || matches!(ch, ':' | '(' | '-' | '–' | '—' | '\'' | '’')
+        }) {
+            let char_index = line.len() - trimmed.len();
+            let (label, name) = split_section_header(trimmed);
+            let label = if label.is_empty() {
+                title_case(head)
+            } else {
+                label
+            };
+            return Some((char_index, label, name));
+        }
+    }
+    None
+}
+
+fn section_marker_positions(text: &str) -> Vec<(usize, usize, String, String)> {
+    let lower = text.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut search = 0;
+    while let Some(index) = lower[search..].find("section ") {
+        let start = search + index;
+        let rest = &text[start + "section ".len()..];
+        let (label, name) = split_section_header(rest);
+        if !label.is_empty() {
+            let header_end = rest
+                .find(['(', '.', '\n'])
+                .map(|offset| start + "section ".len() + offset)
+                .unwrap_or(text.len());
+            out.push((start, header_end, label, name));
+        }
+        search = start + "section ".len();
+    }
+    out
+}
+
+fn split_section_header(rest: &str) -> (String, String) {
+    let rest = rest.trim_start();
+    let label_end = rest
+        .char_indices()
+        .find(|(_, ch)| ch.is_whitespace() || matches!(ch, ':' | '(' | '.' | '|'))
+        .map(|(index, _)| index)
+        .unwrap_or(rest.len());
+    let label = rest[..label_end]
+        .trim()
+        .trim_matches(|ch: char| !ch.is_alphanumeric() && ch != '\'' && ch != '’')
+        .to_string();
+    let after_label = rest[label_end..].trim_start_matches([':', ' ', '\t']);
+    let name_end = after_label
+        .find(['(', '.', '|', '\n'])
+        .unwrap_or(after_label.len());
+    let name = after_label[..name_end]
+        .trim()
+        .trim_matches(|ch: char| matches!(ch, '-' | '–' | '—' | ':' | ' '))
+        .to_string();
+    (label, name)
+}
+
+fn make_section(label: &str, name: &str, text: &str, header: &str) -> DescribedSection {
+    let combined = format!("{label} {name} {text}").to_ascii_lowercase();
+    let kind = section_kind(&combined);
+    let no_percussion = contains_any(
+        &combined,
+        &[
+            "no percussion",
+            "without percussion",
+            "without any percussion",
+            "no drums",
+            "without drums",
+            "percussion-free",
+        ],
+    );
+    let no_strings = contains_any(
+        &combined,
+        &[
+            "strings drop out",
+            "strings drop away",
+            "without strings",
+            "no strings",
+            "strings rest",
+        ],
+    );
+    let mut energy = kind.base_energy();
+    for (word, delta) in [
+        ("crescendo", 0.08),
+        ("builds", 0.05),
+        ("build", 0.05),
+        ("decrescendo", -0.1),
+        ("fade", -0.1),
+        ("fades", -0.1),
+        ("dying", -0.08),
+        ("gentle", -0.08),
+        ("soft", -0.05),
+        ("quiet", -0.06),
+        ("dark", 0.06),
+        ("heavy", 0.06),
+        ("weight", 0.05),
+        ("climax", 0.10),
+    ] {
+        if combined.contains(word) {
+            energy += delta;
+        }
+    }
+    energy = energy.clamp(0.15, 1.0);
+
+    let start_seconds = clock_values(header).first().map(|(_, seconds)| *seconds);
+    let end_seconds = clock_values(header).get(1).map(|(_, seconds)| *seconds);
+    let stated_bars = detect_bars(header).or_else(|| detect_bars(text));
+    let instruments = detect_instruments(text);
+
+    DescribedSection {
+        label: label.to_string(),
+        name: name.to_string(),
+        kind,
+        text: text.to_string(),
+        start_seconds,
+        end_seconds,
+        stated_bars,
+        bars: stated_bars.unwrap_or(0),
+        chords: Vec::new(),
+        instruments,
+        energy,
+        no_percussion,
+        no_strings,
+    }
+}
+
+fn section_kind(combined: &str) -> SectionKind {
+    if combined.contains("cadenza") {
+        SectionKind::Cadenza
+    } else if combined.contains("climax") {
+        SectionKind::Climax
+    } else if combined.contains("reprise") || combined.contains("recapitulation") {
+        SectionKind::Reprise
+    } else if combined.contains("bridge") {
+        SectionKind::Bridge
+    } else if combined.contains("exposition") {
+        SectionKind::Exposition
+    } else if combined.contains("theme")
+        || combined.contains("chorus")
+        || combined.contains("melody")
+    {
+        SectionKind::Theme
+    } else if combined.contains("turnaround") {
+        SectionKind::Turnaround
+    } else if combined.contains("outro")
+        || combined.contains("coda")
+        || combined.contains("closing")
+    {
+        SectionKind::Outro
+    } else if combined.contains("intro") || combined.contains("opening") {
+        SectionKind::Intro
+    } else if combined.contains("verse") {
+        SectionKind::Verse
+    } else {
+        SectionKind::Unknown
+    }
+}
+
+fn detect_bars(text: &str) -> Option<u32> {
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    for (index, token) in tokens.iter().enumerate() {
+        let cleaned = token.trim_matches(|ch: char| !ch.is_ascii_digit());
+        let Ok(value) = cleaned.parse::<u32>() else {
+            continue;
+        };
+        if !(1..=2048).contains(&value) {
+            continue;
+        }
+        let next = tokens
+            .get(index + 1)
+            .copied()
+            .unwrap_or("")
+            .trim_matches(|ch: char| !ch.is_ascii_alphabetic())
+            .to_ascii_lowercase();
+        let this = token.to_ascii_lowercase();
+        if next.starts_with("bar") || this.contains("bar") {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn detect_instruments(text: &str) -> Vec<Instrument> {
+    let lower = text.to_ascii_lowercase();
+    let mut out = Vec::new();
+
+    // Longest/most specific names first so "nylon guitar" wins over "guitar"
+    // and "bassoon" is not read as "bass".
+    const SPECS: &[(&str, &str, u8, InstrumentRole)] = &[
+        ("bass drum", "bass drum", 0, InstrumentRole::Percussion),
+        ("french horn", "french horn", 60, InstrumentRole::Lead),
+        ("french horns", "french horn", 60, InstrumentRole::Lead),
+        ("english horn", "english horn", 69, InstrumentRole::Lead),
+        ("nylon guitar", "nylon guitar", 24, InstrumentRole::Arp),
+        ("acoustic guitar", "nylon guitar", 24, InstrumentRole::Arp),
+        (
+            "electric guitar",
+            "electric guitar",
+            27,
+            InstrumentRole::Arp,
+        ),
+        (
+            "pizzicato strings",
+            "pizzicato strings",
+            45,
+            InstrumentRole::Harmony,
+        ),
+        (
+            "pizzicato string",
+            "pizzicato strings",
+            45,
+            InstrumentRole::Harmony,
+        ),
+        ("slow strings", "slow strings", 49, InstrumentRole::Harmony),
+        ("string ensemble", "strings", 48, InstrumentRole::Harmony),
+        ("choir aahs", "choir aahs", 52, InstrumentRole::Choir),
+        ("choir aah", "choir aahs", 52, InstrumentRole::Choir),
+        ("synth pad", "pad", 89, InstrumentRole::Pad),
+        ("pad 1", "pad", 89, InstrumentRole::Pad),
+        ("fantasia", "fantasia pad", 89, InstrumentRole::Pad),
+        ("glockenspiel", "glockenspiel", 9, InstrumentRole::Arp),
+        ("tubular bells", "tubular bells", 14, InstrumentRole::Arp),
+        ("chimes", "chimes", 14, InstrumentRole::Arp),
+        ("music box", "music box", 10, InstrumentRole::Arp),
+        ("harpsichord", "harpsichord", 6, InstrumentRole::Arp),
+        ("grand piano", "piano", 0, InstrumentRole::Arp),
+        ("xylophone", "xylophone", 13, InstrumentRole::Arp),
+        ("vibraphone", "vibraphone", 11, InstrumentRole::Arp),
+        ("marimba", "marimba", 12, InstrumentRole::Arp),
+        ("celesta", "celesta", 8, InstrumentRole::Arp),
+        ("celeste", "celesta", 8, InstrumentRole::Arp),
+        ("piano", "piano", 0, InstrumentRole::Arp),
+        ("guitar", "guitar", 24, InstrumentRole::Arp),
+        ("ocarina", "ocarina", 79, InstrumentRole::Lead),
+        ("piccolo", "piccolo", 72, InstrumentRole::Lead),
+        ("pan flute", "pan flute", 75, InstrumentRole::Lead),
+        ("pan pipes", "pan pipes", 75, InstrumentRole::Lead),
+        ("recorder", "recorder", 74, InstrumentRole::Lead),
+        ("clarinet", "clarinet", 71, InstrumentRole::Lead),
+        ("bassoon", "bassoon", 70, InstrumentRole::Lead),
+        ("harmonica", "harmonica", 22, InstrumentRole::Lead),
+        ("saxophone", "saxophone", 65, InstrumentRole::Lead),
+        ("sax", "saxophone", 65, InstrumentRole::Lead),
+        ("trumpet", "trumpet", 56, InstrumentRole::Lead),
+        ("trombone", "trombone", 57, InstrumentRole::Lead),
+        ("flugelhorn", "flugelhorn", 59, InstrumentRole::Lead),
+        ("flute", "flute", 73, InstrumentRole::Lead),
+        ("oboe", "oboe", 68, InstrumentRole::Lead),
+        ("violin", "violin", 40, InstrumentRole::Lead),
+        ("viola", "viola", 41, InstrumentRole::Harmony),
+        ("cello", "cello", 42, InstrumentRole::Harmony),
+        ("contrabass", "contrabass", 43, InstrumentRole::Bass),
+        ("double bass", "double bass", 43, InstrumentRole::Bass),
+        ("strings", "strings", 48, InstrumentRole::Harmony),
+        ("string", "strings", 48, InstrumentRole::Harmony),
+        ("choir", "choir aahs", 52, InstrumentRole::Choir),
+        ("voices", "choir aahs", 52, InstrumentRole::Choir),
+        ("pad", "pad", 89, InstrumentRole::Pad),
+        ("organ", "organ", 19, InstrumentRole::Pad),
+        ("harp", "harp", 46, InstrumentRole::Arp),
+        ("sitar", "sitar", 104, InstrumentRole::Arp),
+        ("bass", "bass", 32, InstrumentRole::Bass),
+        ("timpani", "timpani", 47, InstrumentRole::Timpani),
+        ("kettledrum", "timpani", 47, InstrumentRole::Timpani),
+        ("tuba", "tuba", 58, InstrumentRole::Bass),
+        ("congas", "congas", 0, InstrumentRole::Percussion),
+        ("conga", "congas", 0, InstrumentRole::Percussion),
+        ("bongos", "bongos", 0, InstrumentRole::Percussion),
+        ("bongo", "bongos", 0, InstrumentRole::Percussion),
+        ("ride bells", "ride bell", 0, InstrumentRole::Percussion),
+        ("ride bell", "ride bell", 0, InstrumentRole::Percussion),
+        ("ride cymbals", "ride cymbal", 0, InstrumentRole::Percussion),
+        ("ride cymbal", "ride cymbal", 0, InstrumentRole::Percussion),
+        (
+            "china cymbals",
+            "china cymbal",
+            0,
+            InstrumentRole::Percussion,
+        ),
+        (
+            "china cymbal",
+            "china cymbal",
+            0,
+            InstrumentRole::Percussion,
+        ),
+        ("high toms", "high tom", 0, InstrumentRole::Percussion),
+        ("high tom", "high tom", 0, InstrumentRole::Percussion),
+        ("low toms", "low tom", 0, InstrumentRole::Percussion),
+        ("low tom", "low tom", 0, InstrumentRole::Percussion),
+        ("floor tom", "low tom", 0, InstrumentRole::Percussion),
+        ("toms", "toms", 0, InstrumentRole::Percussion),
+        ("tom", "tom", 0, InstrumentRole::Percussion),
+        ("ride", "ride cymbal", 0, InstrumentRole::Percussion),
+        ("china", "china cymbal", 0, InstrumentRole::Percussion),
+        ("shaker", "shaker", 0, InstrumentRole::Percussion),
+        ("maracas", "shaker", 0, InstrumentRole::Percussion),
+        ("tambourine", "tambourine", 0, InstrumentRole::Percussion),
+        ("triangle", "triangle", 0, InstrumentRole::Percussion),
+        ("drum kit", "drum kit", 0, InstrumentRole::Percussion),
+        ("drums", "drum kit", 0, InstrumentRole::Percussion),
+    ];
+
+    let mut specs: Vec<&(&str, &str, u8, InstrumentRole)> = SPECS.iter().collect();
+    specs.sort_by_key(|(keyword, _, _, _)| std::cmp::Reverse(keyword.len()));
+    let mut matched: Vec<(usize, usize)> = Vec::new();
+    for &&(keyword, name, program, role) in &specs {
+        let occurrences: Vec<(usize, usize)> = find_word_occurrences(&lower, keyword)
+            .into_iter()
+            .filter(|(start, end)| {
+                !matched.iter().any(|(matched_start, matched_end)| {
+                    start >= matched_start && end <= matched_end
+                })
+            })
+            .filter(|(start, _)| !is_comparison_context(&lower, *start))
+            .collect();
+        if occurrences.is_empty() {
+            continue;
+        }
+        matched.extend(occurrences);
+        match (name, role) {
+            ("congas", InstrumentRole::Percussion) => {
+                push_instrument(&mut out, Instrument::percussion("high conga", 62));
+                push_instrument(&mut out, Instrument::percussion("low conga", 64));
+            }
+            ("bongos", InstrumentRole::Percussion) => {
+                push_instrument(&mut out, Instrument::percussion("high bongo", 60));
+                push_instrument(&mut out, Instrument::percussion("low bongo", 61));
+            }
+            ("ride bell", InstrumentRole::Percussion) => {
+                push_instrument(&mut out, Instrument::percussion("ride bell", 53));
+            }
+            ("ride cymbal", InstrumentRole::Percussion) => {
+                push_instrument(&mut out, Instrument::percussion("ride", 51));
+            }
+            ("china cymbal", InstrumentRole::Percussion) => {
+                push_instrument(&mut out, Instrument::percussion("china cymbal", 52));
+            }
+            ("high tom", InstrumentRole::Percussion) => {
+                push_instrument(&mut out, Instrument::percussion("high tom", 50));
+            }
+            ("low tom", InstrumentRole::Percussion) => {
+                push_instrument(&mut out, Instrument::percussion("low tom", 45));
+            }
+            ("toms", InstrumentRole::Percussion) => {
+                push_instrument(&mut out, Instrument::percussion("high tom", 50));
+                push_instrument(&mut out, Instrument::percussion("low tom", 45));
+            }
+            ("tom", InstrumentRole::Percussion) => {
+                push_instrument(&mut out, Instrument::percussion("high tom", 50));
+            }
+            ("shaker", InstrumentRole::Percussion) => {
+                push_instrument(&mut out, Instrument::percussion("shaker", 70));
+            }
+            ("tambourine", InstrumentRole::Percussion) => {
+                push_instrument(&mut out, Instrument::percussion("tambourine", 54));
+            }
+            ("triangle", InstrumentRole::Percussion) => {
+                push_instrument(&mut out, Instrument::percussion("triangle", 81));
+            }
+            ("drum kit", InstrumentRole::Percussion) => {
+                push_instrument(&mut out, Instrument::percussion("drum kit", 0));
+            }
+            _ => push_instrument(&mut out, Instrument::melodic(name, program, role)),
+        }
+    }
+    out
+}
+
+fn push_instrument(out: &mut Vec<Instrument>, instrument: Instrument) {
+    if !out.iter().any(|existing| {
+        existing.program == instrument.program && existing.percussion == instrument.percussion
+    }) {
+        out.push(instrument);
+    }
+}
+
+fn push_unique_chord(out: &mut Vec<Chord>, chord: Chord) {
+    if !out.iter().any(|existing| {
+        existing.root == chord.root
+            && existing.quality == chord.quality
+            && existing.bass == chord.bass
+    }) {
+        out.push(chord);
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Candidate {
+    chord: Chord,
+    start: usize,
+    end: usize,
+    roman: bool,
+}
+
+fn collect_chord_vocabulary(text: &str, key: &str) -> Vec<Chord> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        for candidate in chord_candidates(line, key) {
+            if candidate.roman {
+                continue;
+            }
+            let explicit_quality = !matches!(
+                candidate.chord.quality,
+                theory::ChordQuality::Major | theory::ChordQuality::Minor
+            ) || candidate.chord.bass.is_some();
+            if explicit_quality {
+                push_unique_chord(&mut out, candidate.chord);
+            }
+        }
+    }
+    out
+}
+
+fn extract_all_progressions(text: &str, key: &str) -> Vec<Vec<Chord>> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if let Some(progression) = extract_progression(line, key)
+            && !out.iter().any(|existing| existing == &progression)
+        {
+            out.push(progression);
+        }
+    }
+    out.sort_by_key(|progression| std::cmp::Reverse(progression.len()));
+    out
+}
+
+fn extract_progression(text: &str, key: &str) -> Option<Vec<Chord>> {
+    let mut best: Option<(i32, Vec<Chord>)> = None;
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        let has_harmony = contains_any(
+            &lower,
+            &[
+                "chord",
+                "progression",
+                "roman",
+                "numeral",
+                "harmony",
+                "harmonic",
+                "cadence",
+            ],
+        );
+        if contains_any(
+            &lower,
+            &[
+                "avoid",
+                "rather than",
+                "instead of",
+                "not use",
+                "never uses",
+            ],
+        ) {
+            continue;
+        }
+        let candidates = chord_candidates(line, key);
+        if candidates.is_empty() {
+            continue;
+        }
+        for group in group_candidates(line, &candidates, has_harmony) {
+            if group.len() < 2 {
+                continue;
+            }
+            if !has_harmony
+                && group.iter().all(|candidate| {
+                    !candidate.roman
+                        && candidate.chord.bass.is_none()
+                        && matches!(
+                            candidate.chord.quality,
+                            theory::ChordQuality::Major | theory::ChordQuality::Minor
+                        )
+                        && candidate.chord.display().chars().count() <= 2
+                })
+            {
+                // `A – B – C – D – C' – B' – A'` is an arch-form label, not a
+                // chord progression.
+                continue;
+            }
+            let mut score = group.len() as i32 * 20;
+            if has_harmony {
+                score += 40;
+            }
+            if lower.contains("roman") || lower.contains("numeral") {
+                score += 30;
+            }
+            for candidate in &group {
+                if candidate.roman {
+                    score += 4;
+                }
+                if candidate.chord.bass.is_some() {
+                    score += 3;
+                }
+                if !matches!(
+                    candidate.chord.quality,
+                    theory::ChordQuality::Major | theory::ChordQuality::Minor
+                ) {
+                    score += 2;
+                }
+            }
+            if best
+                .as_ref()
+                .is_none_or(|(best_score, _)| score > *best_score)
+            {
+                best = Some((
+                    score,
+                    group
+                        .iter()
+                        .map(|candidate| candidate.chord.clone())
+                        .collect(),
+                ));
+            }
+        }
+    }
+    best.map(|(_, progression)| progression)
+}
+
+fn chord_candidates(line: &str, key: &str) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    let mut token_start: Option<usize> = None;
+    let mut push = |start: usize, end: usize| {
+        let raw = &line[start..end];
+        let token = raw.trim_matches(|ch: char| {
+            ch.is_whitespace()
+                || matches!(
+                    ch,
+                    '"' | '\''
+                        | '“'
+                        | '”'
+                        | '‘'
+                        | '’'
+                        | '('
+                        | ')'
+                        | '['
+                        | ']'
+                        | ','
+                        | ';'
+                        | ':'
+                        | '.'
+                        | '•'
+                        | '·'
+                        | '-'
+                        | '–'
+                        | '—'
+                )
+        });
+        if token.is_empty() {
+            return;
+        }
+        if let Some(chord) = Chord::parse(token) {
+            let start = start + raw.find(token).unwrap_or(0);
+            out.push(Candidate {
+                chord,
+                start,
+                end: start + token.len(),
+                roman: false,
+            });
+        } else if let Some(chord) = Chord::from_roman(token, key) {
+            let start = start + raw.find(token).unwrap_or(0);
+            out.push(Candidate {
+                chord,
+                start,
+                end: start + token.len(),
+                roman: true,
+            });
+        }
+    };
+    for (index, ch) in line.char_indices() {
+        let is_symbol = ch.is_alphanumeric()
+            || matches!(
+                ch,
+                '#' | 'b' | '♭' | '♯' | '\'' | '’' | '/' | '(' | ')' | '°' | 'ø'
+            );
+        if is_symbol {
+            token_start.get_or_insert(index);
+        } else if let Some(start) = token_start.take() {
+            push(start, index);
+        }
+    }
+    if let Some(start) = token_start {
+        push(start, line.len());
+    }
+    out
+}
+
+fn group_candidates<'a>(
+    line: &str,
+    candidates: &'a [Candidate],
+    allow_whitespace: bool,
+) -> Vec<Vec<&'a Candidate>> {
+    let mut groups: Vec<Vec<&Candidate>> = Vec::new();
+    let mut current: Vec<&Candidate> = Vec::new();
+    for candidate in candidates {
+        if let Some(previous) = current.last()
+            && !connector_between(line, previous.end, candidate.start, allow_whitespace)
+            && !current.is_empty()
+        {
+            groups.push(std::mem::take(&mut current));
+        }
+        current.push(candidate);
+    }
+    if !current.is_empty() {
+        groups.push(current);
+    }
+    groups
+}
+
+fn connector_between(line: &str, start: usize, end: usize, allow_whitespace: bool) -> bool {
+    if start >= end || end > line.len() {
+        return false;
+    }
+    let between = &line[start..end];
+    if between.contains(['(', ')', '.', ':', '\n']) {
+        return false;
+    }
+    let has_separator = between.contains(['-', '–', '—', '|', ';']);
+    let cleaned = between
+        .trim_matches(|ch: char| {
+            ch.is_whitespace()
+                || matches!(
+                    ch,
+                    '-' | '–' | '—' | '|' | ';' | ',' | '/' | '→' | '>' | '<'
+                )
+        })
+        .trim();
+    if cleaned.is_empty() {
+        return has_separator || allow_whitespace;
+    }
+    matches!(cleaned, "to" | "then" | "into" | "->" | "→")
+}
+
+fn find_word_occurrences(text: &str, word: &str) -> Vec<(usize, usize)> {
+    let word = word.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut start = 0;
+    while let Some(index) = text[start..].find(&word) {
+        let absolute = start + index;
+        let before = absolute == 0
+            || !text[..absolute]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric);
+        let after_index = absolute + word.len();
+        let after = after_index >= text.len()
+            || !text[after_index..]
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric);
+        if before && after {
+            out.push((absolute, after_index));
+        }
+        start = after_index;
+    }
+    out
+}
+
+fn is_comparison_context(text: &str, start: usize) -> bool {
+    let prefix = &text[..start];
+    let words: Vec<&str> = prefix
+        .split(|ch: char| !ch.is_ascii_alphabetic())
+        .filter(|word| !word.is_empty())
+        .rev()
+        .take(3)
+        .collect();
+    words.iter().any(|word| {
+        matches!(
+            *word,
+            "like" | "unlike" | "than" | "instead" | "replaces" | "without"
+        )
+    })
+}
+
+fn contains_any(text: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|needle| text.contains(needle))
+}
+
+fn format_clock(seconds: f64) -> String {
+    let seconds = seconds.max(0.0).round() as u64;
+    let minutes = seconds / 60;
+    let rest = seconds % 60;
+    format!("{minutes}:{rest:02}")
+}
+
+fn title_case(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROGRAMME: &str = "Book of Spells is a through-composed, arch-form ambient tone poem at 110 BPM in G Dorian.
+Section A: Opening Cadenza (~4 bars | 0:00–0:08). Harp and celesta over Gm9 to Cmaj7/G, without any percussion.
+Section B: Atmospheric Exposition (~8 bars | 0:08–0:26). Congas, ride bells, pizzicato strings and vibraphone enter.
+Section C: Primary Theme (~8 bars | 0:26–0:43). Nylon guitar, piano, ocarina, slow strings and Pad 1 (Fantasia), alternating Cmaj7 or E♭maj7.
+Section D: Rhythmic Bridge (~6 bars | 0:43–0:56). Celesta and Choir Aahs take over; strings drop out.
+Section E: Dark Climax (~6 bars | 0:56–1:09). French horns, timpani and low choir take the lead.
+Section C': Reprise (~4 bars | 1:09–1:18). Piano and guitar restate the theme.
+Section A': Closing Cadenza (~4 bars | 1:18–1:27). Harp and celesta fade out so the loop restarts seamlessly.";
+
+    #[test]
+    fn programme_note_yields_sections_and_fields() {
+        let description = analyze(PROGRAMME);
+        assert_eq!(description.title.as_deref(), Some("Book of Spells"));
+        assert!((description.bpm.unwrap() - 110.0).abs() < 0.01);
+        assert_eq!(description.key.as_deref(), Some("G dorian"));
+        assert_eq!(description.sections.len(), 7);
+        assert_eq!(description.total_bars(), Some(40));
+        assert!(description.loops);
+        assert!(description.estimated_seconds().unwrap() > 70.0);
+
+        let opening = &description.sections[0];
+        assert_eq!(opening.kind, SectionKind::Cadenza);
+        assert!(opening.no_percussion);
+        assert_eq!(
+            opening
+                .chords
+                .iter()
+                .map(Chord::display)
+                .collect::<Vec<_>>(),
+            vec!["Gm9", "Cmaj7/G"]
+        );
+
+        let theme = description
+            .sections
+            .iter()
+            .find(|section| section.kind == SectionKind::Theme)
+            .unwrap();
+        assert!(
+            theme
+                .instruments
+                .iter()
+                .any(|instrument| instrument.name == "ocarina")
+        );
+        assert!(
+            theme
+                .instruments
+                .iter()
+                .any(|instrument| instrument.name == "piano")
+        );
+        assert!(
+            theme
+                .instruments
+                .iter()
+                .any(|instrument| instrument.name == "nylon guitar")
+        );
+
+        let bridge = description
+            .sections
+            .iter()
+            .find(|section| section.kind == SectionKind::Bridge)
+            .unwrap();
+        assert!(bridge.no_strings);
+
+        let climax = description
+            .sections
+            .iter()
+            .find(|section| section.kind == SectionKind::Climax)
+            .unwrap();
+        assert!(
+            climax
+                .instruments
+                .iter()
+                .any(|instrument| instrument.name == "timpani")
+        );
+        assert!(
+            climax
+                .instruments
+                .iter()
+                .any(|instrument| instrument.name == "french horn")
+        );
+
+        let reprise = description
+            .sections
+            .iter()
+            .find(|section| section.kind == SectionKind::Reprise)
+            .unwrap();
+        assert!(
+            reprise
+                .instruments
+                .iter()
+                .any(|instrument| instrument.name == "piano")
+        );
+
+        assert!(
+            description
+                .instruments
+                .iter()
+                .any(|instrument| instrument.name == "congas" || instrument.name == "high conga")
+        );
+        assert!(
+            description
+                .chords
+                .iter()
+                .any(|chord| chord.display() == "Ebmaj7")
+        );
+    }
+
+    #[test]
+    fn roman_progressions_become_concrete_chords() {
+        let text = "Test Piece is a theme in D major at 100 bpm.
+Section A: Verse (4 bars). Chords: I – IV – V7 – vi.
+Section B: Chorus (4 bars). Chords: ii – V7 – I.";
+        let description = analyze(text);
+        assert_eq!(description.key.as_deref(), Some("D major"));
+        assert_eq!(
+            description.sections[0]
+                .chords
+                .iter()
+                .map(Chord::display)
+                .collect::<Vec<_>>(),
+            vec!["D", "G", "A7", "Bm"]
+        );
+        assert_eq!(
+            description.sections[1]
+                .chords
+                .iter()
+                .map(Chord::display)
+                .collect::<Vec<_>>(),
+            vec!["Em", "A7", "D"]
+        );
+        assert_eq!(description.total_bars(), Some(8));
+    }
+
+    #[test]
+    fn arch_form_letters_are_not_a_chord_progression() {
+        let text = "Arch Form: A – B – C – D – C' – B' – A'.
+Section A: Opening Cadenza (4 bars). Harp and celesta.";
+        let description = analyze(text);
+        assert!(
+            !description
+                .chords
+                .iter()
+                .any(|chord| chord.display() == "A")
+        );
+    }
+
+    #[test]
+    fn prose_title_and_loop_detection() {
+        let description = analyze(
+            "Compose a calm swamp theme called \"Mist over Lumbridge\" in G dorian, 16 bars, looping.",
+        );
+        assert_eq!(description.title.as_deref(), Some("Mist over Lumbridge"));
+        assert_eq!(description.key.as_deref(), Some("G dorian"));
+        assert!(description.loops);
+    }
+
+    #[test]
+    fn lettered_sections_with_descriptive_names_are_read() {
+        let text = "Suite is a theme at 100 bpm.
+Main Flute Melody / A-Section (8 bars). Flute and strings.
+Bridge / B-Section (4 bars). Oboe and choir.";
+        let description = analyze(text);
+        assert_eq!(description.sections.len(), 2);
+        assert_eq!(description.sections[0].label, "A");
+        assert!(description.sections[0].name.contains("Main Flute Melody"));
+        assert_eq!(description.sections[1].label, "B");
+        assert_eq!(description.sections[1].kind, SectionKind::Bridge);
+        assert_eq!(description.total_bars(), Some(12));
+    }
+
+    #[test]
+    fn key_spelling_is_preserved_from_the_text() {
+        assert_eq!(
+            analyze("A bright fanfare in F# major at 120 bpm")
+                .key
+                .as_deref(),
+            Some("F# major")
+        );
+        assert_eq!(
+            analyze("A warm theme in Bb dorian").key.as_deref(),
+            Some("Bb dorian")
+        );
+    }
+
+    #[test]
+    fn short_prompts_autofill_the_form() {
+        let description = analyze("tribal war drum arena in E dorian, 128 bpm, 24 bars, looping");
+        assert_eq!(description.title.as_deref(), Some("Tribal War Drum Arena"));
+        assert!((description.bpm.unwrap() - 128.0).abs() < 0.01);
+        assert_eq!(description.key.as_deref(), Some("E dorian"));
+        assert_eq!(description.total_bars(), Some(24));
+        assert!(description.loops);
+    }
+
+    #[test]
+    fn clock_ranges_can_correct_a_stated_bar_count() {
+        let text = "Clock Test is a piece at 110 bpm.
+Section A: Opening Cadenza (12 bars | 0:00-0:30). Harp and celesta.
+Section B: Closing Cadenza (4 bars | 0:30-0:39). Harp and celesta.";
+        let description = analyze(text);
+        assert_eq!(description.sections[0].bars, 14);
+        assert_eq!(description.sections[1].bars, 4);
+        assert_eq!(description.total_bars(), Some(18));
+    }
+
+    #[test]
+    fn bassoon_is_not_a_bass() {
+        let instruments = detect_instruments("bassoon and contrabass");
+        assert!(
+            instruments
+                .iter()
+                .any(|instrument| instrument.name == "bassoon")
+        );
+        assert!(
+            instruments
+                .iter()
+                .any(|instrument| instrument.name == "contrabass")
+        );
+    }
+
+    #[test]
+    fn analysis_is_serializable_and_summarised() {
+        let description = analyze(PROGRAMME);
+        let analysis = description.analysis();
+        assert_eq!(analysis.sections, 7);
+        assert!(analysis.summary.contains("110 BPM"));
+        assert!(analysis.summary.contains("G dorian"));
+        let json = serde_json::to_value(&analysis).unwrap();
+        assert_eq!(json["sections"], 7);
+    }
+}

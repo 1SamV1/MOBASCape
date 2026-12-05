@@ -7,7 +7,12 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::description::PromptAnalysis;
+use crate::description::{
+    self, DescribedSection, Description, Instrument, InstrumentRole, SectionKind,
+};
 use crate::song::{self, Note, Section, Song, TimeSignature};
+use crate::theory::{self, Chord, ChordQuality};
 
 /// Default tempo for new compositions when the prompt/options do not name one.
 pub const DEFAULT_BPM: f64 = 100.0;
@@ -59,7 +64,7 @@ enum Mood {
 impl Mood {
     fn from_prompt(prompt: &str) -> Self {
         let text = prompt.to_ascii_lowercase();
-        let has = |words: &[&str]| words.iter().any(|word| text.contains(word));
+        let has = |words: &[&str]| words.iter().any(|word| text_has_word(&text, word));
         if has(&[
             "tribal", "jungle", "savage", "ritual", "island", "karamja", "wild",
         ]) {
@@ -195,6 +200,30 @@ impl Mood {
             Self::Desert => &[0, 1, 0, 6, 0, 3, 1, 0],
         }
     }
+}
+
+fn text_has_word(text: &str, word: &str) -> bool {
+    let word = word.to_ascii_lowercase();
+    let mut start = 0;
+    while let Some(index) = text[start..].find(&word) {
+        let absolute = start + index;
+        let before = absolute == 0
+            || !text[..absolute]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric);
+        let after_index = absolute + word.len();
+        let after = after_index >= text.len()
+            || !text[after_index..]
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric);
+        if before && after {
+            return true;
+        }
+        start = after_index;
+    }
+    false
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -842,7 +871,7 @@ fn parse_prompt_bars(prompt: &str) -> Option<u32> {
     for (index, token) in tokens.iter().enumerate() {
         let cleaned = token.trim_matches(|c: char| !c.is_ascii_digit());
         if let Ok(value) = cleaned.parse::<u32>()
-            && (4..=128).contains(&value)
+            && (4..=2048).contains(&value)
         {
             let next = tokens
                 .get(index + 1)
@@ -889,9 +918,18 @@ fn parse_prompt_key(prompt: &str) -> Option<String> {
     None
 }
 
+/// Analyze a prompt for the fields a new-song form should autofill.
+pub fn analyze_prompt(prompt: &str) -> PromptAnalysis {
+    description::analyze(prompt).analysis()
+}
+
 /// Compose a deterministic song from a text prompt.
 pub fn compose(options: ComposeOptions) -> Composed {
     let prompt = options.prompt.trim().to_string();
+    let description = description::analyze(&prompt);
+    if description.is_long_form() || prompt.chars().count() > 600 {
+        return compose_described(options, description);
+    }
     let mood = Mood::from_prompt(&prompt);
     let seed = options.seed.unwrap_or_else(|| {
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
@@ -915,7 +953,7 @@ pub fn compose(options: ComposeOptions) -> Composed {
         .bars
         .or_else(|| parse_prompt_bars(&prompt))
         .unwrap_or_else(|| mood.default_bars())
-        .clamp(4, 128);
+        .clamp(4, 2048);
     let loops = options.loops.unwrap_or_else(|| {
         let text = prompt.to_ascii_lowercase();
         text.contains("loop")
@@ -1185,6 +1223,1447 @@ fn layout_for(bars: u32, mood: Mood, loops: bool) -> Vec<(String, u32, f32)> {
     sections
 }
 
+// ---------------------------------------------------------------------------
+// Long-form description arranger
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+struct Voice {
+    name: String,
+    program: u8,
+    channel: u8,
+    role: InstrumentRole,
+    percussion: Option<u8>,
+}
+
+impl Voice {
+    fn is_percussion(&self) -> bool {
+        self.role == InstrumentRole::Percussion
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ChordSpan {
+    start: f64,
+    end: f64,
+    chord: Chord,
+}
+
+#[derive(Debug, Clone)]
+struct MelodyNote {
+    start: f64,
+    duration: f64,
+    degree: i32,
+    velocity: u8,
+    strong: bool,
+}
+
+#[derive(Debug, Clone)]
+struct ThemeMotif {
+    notes: Vec<MelodyNote>,
+}
+
+struct SectionPalette<'a> {
+    leads: Vec<&'a Voice>,
+    harmony: Vec<&'a Voice>,
+    arps: Vec<&'a Voice>,
+    bass: Option<&'a Voice>,
+    percussion: Vec<&'a Voice>,
+    timpani: Option<&'a Voice>,
+}
+
+fn prompt_seed(prompt: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in prompt.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    if hash == 0 { 1 } else { hash }
+}
+
+fn compose_described(options: ComposeOptions, description: Description) -> Composed {
+    let prompt = options.prompt.trim().to_string();
+    let mood = Mood::from_prompt(&prompt);
+    let seed = options.seed.unwrap_or_else(|| prompt_seed(&prompt));
+    let key = options
+        .key
+        .clone()
+        .or_else(|| description.key.clone())
+        .unwrap_or_else(|| mood.default_key(seed));
+    let (root, mode) = theory::parse_key(&key)
+        .map(|(root, mode)| (root, mode.name()))
+        .unwrap_or_else(|| (root_pc(&key), mode_name(&key)));
+    let bpm = options
+        .bpm
+        .or(description.bpm)
+        .unwrap_or(DEFAULT_BPM)
+        .clamp(20.0, 260.0);
+    let time_signature = description.time_signature;
+    let beats_per_bar = time_signature.beats_per_bar().max(1.0);
+    let loops = options.loops.unwrap_or(
+        description.loops
+            || matches!(
+                mood,
+                Mood::Menu | Mood::Calm | Mood::Tribal | Mood::Adventure
+            ),
+    );
+    let bank = options.bank.clone().unwrap_or_else(|| {
+        if prompt.to_ascii_lowercase().contains("rs3") {
+            "rs3".into()
+        } else {
+            "osrs".into()
+        }
+    });
+    let bars = options
+        .bars
+        .or_else(|| description.total_bars())
+        .or_else(|| {
+            if description.sections.is_empty() {
+                parse_prompt_bars(&prompt)
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            description
+                .estimated_seconds()
+                .map(|seconds| (seconds * bpm / (60.0 * beats_per_bar)).round() as u32)
+        })
+        .unwrap_or_else(|| mood.default_bars())
+        .clamp(4, 2048);
+    let title = options
+        .title
+        .clone()
+        .or_else(|| description.title.clone())
+        .unwrap_or_else(|| title_from_prompt(&prompt, mood));
+    let drums = options.drums.unwrap_or_else(|| {
+        if description
+            .instruments
+            .iter()
+            .any(Instrument::is_percussion)
+        {
+            true
+        } else {
+            let text = prompt.to_ascii_lowercase();
+            !(text.contains("no drum")
+                || text.contains("no percussion")
+                || text.contains("without drum")
+                || text.contains("without percussion"))
+        }
+    });
+
+    let mut song = Song::new(title.clone(), bpm);
+    song.key = key.clone();
+    song.time_signature = time_signature;
+    song.prompt = prompt.clone();
+    song.seed = seed;
+
+    let mut sections = described_sections(&description, bars, mood, loops);
+    fit_section_bars(&mut sections, bars);
+    let voices = build_voices(&description, mood, drums);
+    let mut cursor = 0.0;
+    let mut theme_motif: Option<ThemeMotif> = None;
+    let mut rng = Rng::new(seed ^ 0x51ed_270b_9e37_79b9);
+
+    for section in &sections {
+        let start = cursor;
+        let end = start + section.bars as f64 * beats_per_bar;
+        song.sections.push(Section {
+            name: section.title(),
+            start,
+            end,
+            intensity: section.energy,
+        });
+        let progression = choose_progression(section, &description, &key, mode);
+        let span_bars = bars_per_chord(section.kind, section.bars, progression.len());
+        let spans = build_spans(start, section.bars, beats_per_bar, &progression, span_bars);
+        arrange_section(
+            &mut song,
+            section,
+            start,
+            beats_per_bar,
+            &spans,
+            &voices,
+            root,
+            mode,
+            &mut rng,
+            drums,
+            &mut theme_motif,
+        );
+        cursor = end;
+    }
+
+    song.sort_notes();
+    if loops {
+        song.loop_start = 0.0;
+        song.loop_end = cursor;
+    }
+
+    let mut tags = vec![mood.name().into(), mode.into(), bank.clone()];
+    if loops {
+        tags.push("loop".into());
+    }
+    if description.sections.len() >= 4 {
+        tags.push("long-form".into());
+    }
+    if description.sections.len() >= 5 {
+        tags.push("arch-form".into());
+    }
+    if prompt.to_ascii_lowercase().contains("roman")
+        || description
+            .sections
+            .iter()
+            .any(|section| section.text.to_ascii_lowercase().contains("roman"))
+    {
+        tags.push("roman-numerals".into());
+    }
+    for instrument in description.instruments.iter().take(8) {
+        tags.push(instrument.name.clone());
+    }
+    tags.dedup();
+    song.tags = tags;
+
+    let section_summary = sections
+        .iter()
+        .map(|section| format!("{} {}", section.label, section.bars))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut palette_instruments = description.instruments.iter().collect::<Vec<_>>();
+    palette_instruments.sort_by_key(|instrument| role_priority(instrument.role));
+    let palette = palette_instruments
+        .iter()
+        .take(10)
+        .map(|instrument| instrument.name.clone())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let harmony = description
+        .progressions
+        .first()
+        .map(|progression| {
+            progression
+                .iter()
+                .map(Chord::display)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_else(|| "diatonic/modal palette".into());
+    let actual_bars: u32 = sections.iter().map(|section| section.bars).sum();
+    let story = format!(
+        "{}: {} mood, {} at {:.0} BPM, {} bars ({:.1}s). Sections: {}. Palette: {}. Harmony: {}. {}",
+        title,
+        mood.name(),
+        key,
+        bpm,
+        actual_bars,
+        song.duration_seconds(),
+        section_summary,
+        if palette.is_empty() {
+            "default palette"
+        } else {
+            &palette
+        },
+        harmony,
+        description.summary
+    );
+
+    Composed {
+        song,
+        bank,
+        mood: mood.name().into(),
+        story,
+    }
+}
+
+fn described_sections(
+    description: &Description,
+    bars: u32,
+    mood: Mood,
+    loops: bool,
+) -> Vec<DescribedSection> {
+    if !description.sections.is_empty() {
+        return description.sections.clone();
+    }
+    layout_for(bars, mood, loops)
+        .into_iter()
+        .map(|(name, section_bars, intensity)| DescribedSection {
+            label: name.clone(),
+            name: name.clone(),
+            kind: kind_from_layout_name(&name),
+            text: String::new(),
+            start_seconds: None,
+            end_seconds: None,
+            stated_bars: Some(section_bars),
+            bars: section_bars,
+            chords: Vec::new(),
+            instruments: Vec::new(),
+            energy: intensity,
+            no_percussion: false,
+            no_strings: false,
+        })
+        .collect()
+}
+
+fn kind_from_layout_name(name: &str) -> SectionKind {
+    match name {
+        "intro" => SectionKind::Intro,
+        "verse" => SectionKind::Verse,
+        "chorus" => SectionKind::Chorus,
+        "climax" => SectionKind::Climax,
+        "outro" => SectionKind::Outro,
+        "theme" => SectionKind::Theme,
+        _ => SectionKind::Unknown,
+    }
+}
+
+fn fit_section_bars(sections: &mut [DescribedSection], target: u32) {
+    if sections.is_empty() {
+        return;
+    }
+    let total: u32 = sections.iter().map(|section| section.bars).sum();
+    if total == target && total > 0 {
+        return;
+    }
+    if target <= sections.len() as u32 {
+        for section in sections.iter_mut() {
+            section.bars = 1;
+        }
+        return;
+    }
+    if total == 0 {
+        let each = target / sections.len() as u32;
+        let mut extra = target % sections.len() as u32;
+        for section in sections.iter_mut() {
+            section.bars = each + u32::from(extra > 0);
+            extra = extra.saturating_sub(1);
+        }
+        return;
+    }
+    let mut assigned = 0u32;
+    let count = sections.len();
+    for (index, section) in sections.iter_mut().enumerate() {
+        let scaled = if index + 1 == count {
+            target.saturating_sub(assigned).max(1)
+        } else {
+            ((section.bars as f64 / total as f64) * target as f64)
+                .round()
+                .max(1.0) as u32
+        };
+        section.bars = scaled;
+        assigned += scaled;
+    }
+}
+
+fn build_voices(description: &Description, mood: Mood, drums: bool) -> Vec<Voice> {
+    let mut instruments = description.instruments.clone();
+    if instruments.is_empty() {
+        let palette = Palette::for_mood(mood);
+        instruments.push(Instrument::melodic(
+            "lead",
+            palette.lead,
+            InstrumentRole::Lead,
+        ));
+        instruments.push(Instrument::melodic("pad", palette.pad, InstrumentRole::Pad));
+        instruments.push(Instrument::melodic(
+            "bass",
+            palette.bass,
+            InstrumentRole::Bass,
+        ));
+        instruments.push(Instrument::melodic("arp", palette.arp, InstrumentRole::Arp));
+        instruments.push(Instrument::melodic(
+            "sparkle",
+            palette.sparkle,
+            InstrumentRole::Arp,
+        ));
+    }
+    if !instruments
+        .iter()
+        .any(|instrument| instrument.role == InstrumentRole::Bass)
+    {
+        instruments.push(Instrument::melodic("bass", 32, InstrumentRole::Bass));
+    }
+    if !instruments.iter().any(|instrument| {
+        matches!(
+            instrument.role,
+            InstrumentRole::Harmony | InstrumentRole::Pad | InstrumentRole::Choir
+        )
+    }) {
+        instruments.push(Instrument::melodic("strings", 48, InstrumentRole::Harmony));
+    }
+    if !instruments
+        .iter()
+        .any(|instrument| instrument.role == InstrumentRole::Arp)
+    {
+        instruments.push(Instrument::melodic("piano", 0, InstrumentRole::Arp));
+    }
+    if !instruments
+        .iter()
+        .any(|instrument| instrument.role == InstrumentRole::Lead)
+        && !instruments
+            .iter()
+            .any(|instrument| is_melodic_arp(instrument.program))
+    {
+        instruments.push(Instrument::melodic("oboe", 68, InstrumentRole::Lead));
+    }
+    if drums && !instruments.iter().any(Instrument::is_percussion) {
+        instruments.push(Instrument::percussion("drum kit", 0));
+    }
+    if !drums {
+        instruments.retain(|instrument| !instrument.is_percussion());
+    }
+    let mut usage: std::collections::BTreeMap<(u8, Option<u8>), u32> =
+        std::collections::BTreeMap::new();
+    for section in &description.sections {
+        for instrument in &section.instruments {
+            *usage
+                .entry((instrument.program, instrument.percussion))
+                .or_insert(0) += 1;
+        }
+    }
+    instruments.sort_by_key(|instrument| {
+        let key = (instrument.program, instrument.percussion);
+        let used = usage.get(&key).copied().unwrap_or(0) > 0;
+        let essential = instrument.role == InstrumentRole::Bass;
+        (!(used || essential), role_priority(instrument.role))
+    });
+
+    let mut voices = Vec::new();
+    let mut seen = Vec::new();
+    for instrument in instruments {
+        let key = (instrument.program, instrument.percussion);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        voices.push(Voice {
+            name: instrument.name,
+            program: instrument.program,
+            channel: 0,
+            role: instrument.role,
+            percussion: instrument.percussion,
+        });
+    }
+
+    let mut next_channel = 0u8;
+    for voice in &mut voices {
+        if voice.is_percussion() {
+            voice.channel = 9;
+        } else {
+            while next_channel == 9 {
+                next_channel += 1;
+            }
+            if next_channel > 15 {
+                voice.channel = u8::MAX;
+            } else {
+                voice.channel = next_channel;
+                next_channel += 1;
+            }
+        }
+    }
+    voices.retain(|voice| voice.channel <= 15);
+    voices
+}
+
+fn role_priority(role: InstrumentRole) -> u8 {
+    match role {
+        InstrumentRole::Lead => 0,
+        InstrumentRole::Harmony => 1,
+        InstrumentRole::Pad => 2,
+        InstrumentRole::Choir => 3,
+        InstrumentRole::Arp => 4,
+        InstrumentRole::Bass => 5,
+        InstrumentRole::Timpani => 6,
+        InstrumentRole::Percussion => 7,
+    }
+}
+
+fn is_melodic_arp(program: u8) -> bool {
+    matches!(program, 0..=15 | 24..=31 | 46 | 104)
+}
+
+fn choose_progression(
+    section: &DescribedSection,
+    description: &Description,
+    key: &str,
+    mode: &str,
+) -> Vec<Chord> {
+    if !section.chords.is_empty() {
+        return section.chords.clone();
+    }
+    let global = description
+        .progressions
+        .first()
+        .cloned()
+        .unwrap_or_default();
+    let borrowed = borrowed_flat_six(description, key);
+    match section.kind {
+        SectionKind::Cadenza | SectionKind::Intro | SectionKind::Outro => {
+            if global.len() >= 2 {
+                global
+            } else {
+                default_progression(key, mode, section.kind, borrowed.as_ref())
+            }
+        }
+        SectionKind::Exposition => {
+            if global.len() >= 2 {
+                global
+            } else {
+                default_progression(key, mode, section.kind, borrowed.as_ref())
+            }
+        }
+        SectionKind::Theme | SectionKind::Reprise | SectionKind::Verse | SectionKind::Chorus => {
+            if global.len() >= 4 {
+                global
+            } else if global.len() >= 2 {
+                if let Some(borrowed) = borrowed {
+                    vec![
+                        global[0].clone(),
+                        global[1].clone(),
+                        global[0].clone(),
+                        borrowed,
+                    ]
+                } else {
+                    global
+                }
+            } else {
+                default_progression(key, mode, section.kind, borrowed.as_ref())
+            }
+        }
+        SectionKind::Bridge => {
+            if global.len() >= 2 {
+                if let Some(borrowed) = borrowed {
+                    vec![
+                        global[1].clone(),
+                        borrowed,
+                        global[0].clone(),
+                        global[1].clone(),
+                    ]
+                } else {
+                    global
+                }
+            } else {
+                default_progression(key, mode, section.kind, borrowed.as_ref())
+            }
+        }
+        SectionKind::Climax => {
+            if global.len() >= 4 {
+                global
+            } else {
+                default_progression(key, mode, section.kind, borrowed.as_ref())
+            }
+        }
+        _ => {
+            if global.len() >= 2 {
+                global
+            } else {
+                default_progression(key, mode, section.kind, borrowed.as_ref())
+            }
+        }
+    }
+}
+
+fn borrowed_flat_six(description: &Description, key: &str) -> Option<Chord> {
+    let (tonic, _) = theory::parse_key(key)?;
+    let target = (tonic + 8).rem_euclid(12);
+    description.chords.iter().find_map(|chord| {
+        (chord.root == target
+            && matches!(
+                chord.quality,
+                ChordQuality::Major
+                    | ChordQuality::Major7
+                    | ChordQuality::Major9
+                    | ChordQuality::Major6
+                    | ChordQuality::Add9
+            ))
+        .then(|| chord.clone())
+    })
+}
+
+fn default_progression(
+    key: &str,
+    mode: &str,
+    kind: SectionKind,
+    borrowed: Option<&Chord>,
+) -> Vec<Chord> {
+    let romans: &[&str] = match (kind, mode) {
+        (SectionKind::Cadenza | SectionKind::Intro | SectionKind::Outro, "major") => &["I", "IV"],
+        (SectionKind::Cadenza | SectionKind::Intro | SectionKind::Outro, _) => &["i9", "IVmaj7"],
+        (SectionKind::Climax, "major") => &["vi", "IV", "I", "V7"],
+        (SectionKind::Climax, _) => &["i", "bVI", "iv", "V7"],
+        (SectionKind::Bridge, "major") => &["vi", "IV", "I", "V"],
+        (SectionKind::Bridge, _) => &["bVI", "iv", "i", "V7"],
+        (
+            SectionKind::Theme | SectionKind::Reprise | SectionKind::Verse | SectionKind::Chorus,
+            "major",
+        ) => &["I", "IV", "vi", "V"],
+        (
+            SectionKind::Theme | SectionKind::Reprise | SectionKind::Verse | SectionKind::Chorus,
+            _,
+        ) => &["i9", "IVmaj7", "i9", "bVImaj7"],
+        (SectionKind::Exposition, "major") => &["I", "vi", "IV", "V"],
+        (SectionKind::Exposition, _) => &["i9", "IVmaj7"],
+        _ => &["I", "IV", "vi", "V"],
+    };
+    let mut chords: Vec<Chord> = romans
+        .iter()
+        .filter_map(|roman| Chord::from_roman(roman, key))
+        .collect();
+    if chords.is_empty()
+        && let Some((tonic, mode)) = theory::parse_key(key)
+    {
+        chords.push(Chord::new(
+            tonic,
+            if mode == theory::Mode::Major {
+                ChordQuality::Major
+            } else {
+                ChordQuality::Minor
+            },
+        ));
+    }
+    if matches!(
+        kind,
+        SectionKind::Cadenza | SectionKind::Intro | SectionKind::Outro
+    ) && chords.len() > 1
+        && let Some((tonic, _)) = theory::parse_key(key)
+        && chords[1].root == (tonic + 5).rem_euclid(12)
+    {
+        chords[1] = chords[1].clone().with_bass(tonic);
+    }
+    if let Some(borrowed) = borrowed
+        && matches!(
+            kind,
+            SectionKind::Theme
+                | SectionKind::Reprise
+                | SectionKind::Verse
+                | SectionKind::Chorus
+                | SectionKind::Bridge
+        )
+    {
+        if let Some(last) = chords.last_mut()
+            && last.root == borrowed.root
+        {
+            *last = borrowed.clone();
+        } else if chords.len() >= 2 {
+            let index = chords.len() - 1;
+            chords[index] = borrowed.clone();
+        }
+    }
+    chords
+}
+
+fn bars_per_chord(kind: SectionKind, bars: u32, chords: usize) -> u32 {
+    let chords = chords.max(1) as u32;
+    let ideal = (bars / chords).max(1);
+    let (min, max) = match kind {
+        SectionKind::Cadenza => (2, 4),
+        SectionKind::Exposition => (1, 4),
+        SectionKind::Theme | SectionKind::Reprise | SectionKind::Bridge => (1, 2),
+        SectionKind::Climax => (1, 2),
+        SectionKind::Outro => (2, 4),
+        _ => (1, 2),
+    };
+    ideal.clamp(min, max)
+}
+
+fn build_spans(
+    start: f64,
+    bars: u32,
+    beats_per_bar: f64,
+    progression: &[Chord],
+    bars_per_chord: u32,
+) -> Vec<ChordSpan> {
+    let mut spans = Vec::new();
+    if progression.is_empty() || bars == 0 {
+        return spans;
+    }
+    let mut bar = 0u32;
+    let mut index = 0usize;
+    while bar < bars {
+        let length = bars_per_chord.max(1).min(bars - bar);
+        spans.push(ChordSpan {
+            start: start + bar as f64 * beats_per_bar,
+            end: start + (bar + length) as f64 * beats_per_bar,
+            chord: progression[index % progression.len()].clone(),
+        });
+        bar += length;
+        index += 1;
+    }
+    spans
+}
+
+fn chord_at(spans: &[ChordSpan], beat: f64) -> &Chord {
+    spans
+        .iter()
+        .find(|span| beat >= span.start - 1e-6 && beat < span.end - 1e-6)
+        .or_else(|| spans.last())
+        .map(|span| &span.chord)
+        .expect("described section has at least one chord")
+}
+
+fn section_palette<'a>(section: &DescribedSection, voices: &'a [Voice]) -> SectionPalette<'a> {
+    let keys: Vec<(u8, Option<u8>)> = section
+        .instruments
+        .iter()
+        .map(|instrument| (instrument.program, instrument.percussion))
+        .collect();
+    let selected =
+        |voice: &&Voice| keys.is_empty() || keys.contains(&(voice.program, voice.percussion));
+
+    let mut leads: Vec<&Voice> = voices
+        .iter()
+        .filter(|voice| {
+            selected(voice)
+                && (voice.role == InstrumentRole::Lead
+                    || (voice.role == InstrumentRole::Arp && is_melodic_arp(voice.program)))
+        })
+        .collect();
+    if leads.is_empty() {
+        leads = voices
+            .iter()
+            .filter(|voice| {
+                voice.role == InstrumentRole::Lead
+                    || (voice.role == InstrumentRole::Arp && is_melodic_arp(voice.program))
+            })
+            .collect();
+    }
+
+    let mut harmony: Vec<&Voice> = voices
+        .iter()
+        .filter(|voice| {
+            selected(voice)
+                && matches!(
+                    voice.role,
+                    InstrumentRole::Harmony | InstrumentRole::Pad | InstrumentRole::Choir
+                )
+        })
+        .collect();
+    if harmony.is_empty() && !section.kind.is_cadenza() {
+        // Prefer sustained beds over a pizzicato line when the section did
+        // not name its own harmony instruments.
+        harmony = voices
+            .iter()
+            .filter(|voice| {
+                matches!(
+                    voice.role,
+                    InstrumentRole::Harmony | InstrumentRole::Pad | InstrumentRole::Choir
+                ) && voice.program != 45
+            })
+            .collect();
+        if harmony.is_empty() {
+            harmony = voices
+                .iter()
+                .filter(|voice| {
+                    matches!(
+                        voice.role,
+                        InstrumentRole::Harmony | InstrumentRole::Pad | InstrumentRole::Choir
+                    )
+                })
+                .collect();
+        }
+    }
+    if section.no_strings {
+        harmony.retain(|voice| {
+            !(voice.role == InstrumentRole::Harmony && voice.name.contains("string"))
+        });
+    }
+    if matches!(section.kind, SectionKind::Reprise | SectionKind::Outro) {
+        harmony.truncate(2);
+    }
+
+    let mut arps: Vec<&Voice> = voices
+        .iter()
+        .filter(|voice| selected(voice) && voice.role == InstrumentRole::Arp)
+        .collect();
+    if arps.is_empty() && section.kind != SectionKind::Climax {
+        arps = voices
+            .iter()
+            .filter(|voice| voice.role == InstrumentRole::Arp)
+            .collect();
+    }
+
+    let bass = voices
+        .iter()
+        .find(|voice| voice.role == InstrumentRole::Bass);
+
+    let mut percussion: Vec<&Voice> = voices
+        .iter()
+        .filter(|voice| selected(voice) && voice.role == InstrumentRole::Percussion)
+        .collect();
+    if percussion.is_empty()
+        && matches!(section.kind, SectionKind::Exposition | SectionKind::Climax)
+    {
+        percussion = voices
+            .iter()
+            .filter(|voice| voice.role == InstrumentRole::Percussion)
+            .collect();
+    }
+    if section.no_percussion {
+        percussion.clear();
+    }
+
+    let timpani = voices.iter().find(|voice| {
+        voice.role == InstrumentRole::Timpani
+            && (selected(voice) || section.kind == SectionKind::Climax)
+    });
+
+    SectionPalette {
+        leads,
+        harmony,
+        arps,
+        bass,
+        percussion,
+        timpani,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn arrange_section(
+    song: &mut Song,
+    section: &DescribedSection,
+    start_beat: f64,
+    beats_per_bar: f64,
+    spans: &[ChordSpan],
+    voices: &[Voice],
+    root: i32,
+    mode: &str,
+    rng: &mut Rng,
+    drums: bool,
+    theme_motif: &mut Option<ThemeMotif>,
+) {
+    let palette = section_palette(section, voices);
+    arrange_harmony(song, section, spans, &palette.harmony, beats_per_bar);
+    arrange_bass(song, section, spans, palette.bass, beats_per_bar);
+    arrange_arpeggios(song, section, start_beat, spans, &palette.arps, rng);
+    arrange_melody(
+        song,
+        section,
+        start_beat,
+        beats_per_bar,
+        spans,
+        &palette.leads,
+        palette.harmony.first().copied(),
+        root,
+        mode,
+        rng,
+        theme_motif,
+    );
+    arrange_percussion(
+        song,
+        section,
+        start_beat,
+        beats_per_bar,
+        &palette.percussion,
+        drums,
+    );
+    arrange_timpani(song, section, spans, palette.timpani);
+}
+
+fn arrange_harmony(
+    song: &mut Song,
+    section: &DescribedSection,
+    spans: &[ChordSpan],
+    voices: &[&Voice],
+    beats_per_bar: f64,
+) {
+    if section.kind.is_cadenza() {
+        return;
+    }
+    for voice in voices {
+        for span in spans {
+            if section.no_strings && voice.name.contains("string") {
+                continue;
+            }
+            let (center, count) = match voice.role {
+                InstrumentRole::Harmony => (64, 3),
+                InstrumentRole::Pad => (60, 4),
+                InstrumentRole::Choir => (55, 3),
+                _ => continue,
+            };
+            let base = match voice.role {
+                InstrumentRole::Harmony => 34.0,
+                InstrumentRole::Pad => 30.0,
+                InstrumentRole::Choir => 30.0,
+                _ => 30.0,
+            };
+            let voicing = span.chord.voicing(center, count);
+            if voice.program == 45 {
+                // Pizzicato strings are a rhythmic pluck, not a pad. Play a
+                // light chord on each beat instead of sustaining for bars.
+                let bars = ((span.end - span.start) / beats_per_bar).round().max(1.0) as u32;
+                for bar in 0..bars {
+                    let bar_start = span.start + bar as f64 * beats_per_bar;
+                    for (offset, duration) in [(0.0, 0.3), (1.0, 0.22), (2.0, 0.3), (3.0, 0.22)] {
+                        if offset >= beats_per_bar {
+                            continue;
+                        }
+                        for (index, key) in voicing.iter().enumerate() {
+                            let velocity = (base + section.energy * 20.0 - index as f32 * 2.0)
+                                .clamp(18.0, 100.0)
+                                as u8;
+                            song.notes.push(Note {
+                                start: bar_start + offset,
+                                duration,
+                                key: *key,
+                                velocity,
+                                channel: voice.channel,
+                                program: voice.program,
+                                bank: 0,
+                                percussion: false,
+                            });
+                        }
+                    }
+                }
+                continue;
+            }
+            let duration = (span.end - span.start - 0.03).max(0.1);
+            for (index, key) in voicing.into_iter().enumerate() {
+                let velocity =
+                    (base + section.energy * 22.0 - index as f32 * 2.0).clamp(18.0, 105.0) as u8;
+                song.notes.push(Note {
+                    start: span.start,
+                    duration,
+                    key,
+                    velocity,
+                    channel: voice.channel,
+                    program: voice.program,
+                    bank: 0,
+                    percussion: false,
+                });
+            }
+        }
+    }
+}
+
+fn arrange_bass(
+    song: &mut Song,
+    section: &DescribedSection,
+    spans: &[ChordSpan],
+    voice: Option<&Voice>,
+    beats_per_bar: f64,
+) {
+    let Some(voice) = voice else {
+        return;
+    };
+    let pattern = bass_pattern(section.kind);
+    for span in spans {
+        let bars = ((span.end - span.start) / beats_per_bar).round().max(1.0) as u32;
+        for bar in 0..bars {
+            let bar_start = span.start + bar as f64 * beats_per_bar;
+            for &(offset, duration, kind) in pattern {
+                if offset >= beats_per_bar {
+                    continue;
+                }
+                let duration = duration.min(beats_per_bar - offset);
+                if duration <= 0.0 {
+                    continue;
+                }
+                let root = span.chord.bass_pitch(2);
+                let fifth = (root as i32 + 7).clamp(0, 127) as u8;
+                let octave = (root as i32 + 12).clamp(0, 127) as u8;
+                let key = match kind {
+                    5 => fifth,
+                    7 => octave,
+                    _ => root,
+                };
+                let mut velocity = (44.0 + section.energy * 32.0).clamp(20.0, 112.0);
+                if section.kind.is_cadenza() {
+                    velocity = velocity.min(46.0);
+                }
+                song.notes.push(Note {
+                    start: bar_start + offset,
+                    duration,
+                    key,
+                    velocity: velocity as u8,
+                    channel: voice.channel,
+                    program: voice.program,
+                    bank: 0,
+                    percussion: false,
+                });
+            }
+        }
+    }
+}
+
+fn bass_pattern(kind: SectionKind) -> &'static [(f64, f64, u8)] {
+    match kind {
+        SectionKind::Cadenza | SectionKind::Outro => &[(0.0, 4.0, 0)],
+        SectionKind::Exposition => &[(0.0, 2.0, 0), (2.0, 2.0, 5)],
+        SectionKind::Bridge => &[(0.0, 1.0, 0), (1.0, 1.0, 5), (2.0, 1.0, 7), (3.0, 1.0, 5)],
+        SectionKind::Climax => &[
+            (0.0, 0.5, 0),
+            (0.5, 0.5, 0),
+            (1.0, 0.5, 5),
+            (1.5, 0.5, 0),
+            (2.0, 0.5, 0),
+            (2.5, 0.5, 0),
+            (3.0, 0.5, 5),
+            (3.5, 0.5, 0),
+        ],
+        _ => &[(0.0, 2.0, 0), (2.0, 1.0, 5), (3.0, 1.0, 0)],
+    }
+}
+
+fn arrange_arpeggios(
+    song: &mut Song,
+    section: &DescribedSection,
+    start_beat: f64,
+    spans: &[ChordSpan],
+    voices: &[&Voice],
+    rng: &mut Rng,
+) {
+    if voices.is_empty() {
+        return;
+    }
+    let total_beats = spans
+        .last()
+        .map(|span| span.end - start_beat)
+        .unwrap_or(1.0)
+        .max(1.0);
+    let closing = section.name.to_ascii_lowercase().contains("closing")
+        || section.text.to_ascii_lowercase().contains("fade out");
+    for (voice_index, voice) in voices.iter().enumerate() {
+        let (low, high) = arp_range(voice.program);
+        for span in spans {
+            let tones = span.chord.tones_between(low, high);
+            if tones.len() < 2 {
+                continue;
+            }
+            let step = match (section.kind, voice_index) {
+                (SectionKind::Cadenza, _) => 0.25,
+                (SectionKind::Bridge, 0) => 0.25,
+                (SectionKind::Bridge, _) => 0.5,
+                (SectionKind::Exposition, _) => 1.0,
+                (SectionKind::Theme | SectionKind::Reprise, 0) => 0.5,
+                (SectionKind::Theme | SectionKind::Reprise, _) => 1.0,
+                _ => 0.5,
+            };
+            let count = (((span.end - span.start) / step).floor() as usize).max(1);
+            for step_index in 0..count {
+                let pitch = tones[arp_index(section.kind, step_index, tones.len())];
+                let elapsed = (span.start + step_index as f64 * step - start_beat).max(0.0);
+                let progress = (elapsed / total_beats).clamp(0.0, 1.0) as f32;
+                let mut base = 24.0 + section.energy * 28.0 - voice_index as f32 * 3.0;
+                if section.kind.is_cadenza() {
+                    base *= if closing {
+                        1.0 - progress * 0.55
+                    } else {
+                        0.45 + progress * 0.55
+                    };
+                } else if section.kind == SectionKind::Outro {
+                    base *= 1.0 - progress * 0.45;
+                }
+                let jitter = rng.range(-4, 4) as f32;
+                let velocity = (base + jitter).clamp(12.0, 105.0) as u8;
+                song.notes.push(Note {
+                    start: span.start + step_index as f64 * step,
+                    duration: (step * 0.9).max(0.08),
+                    key: pitch,
+                    velocity,
+                    channel: voice.channel,
+                    program: voice.program,
+                    bank: 0,
+                    percussion: false,
+                });
+            }
+        }
+    }
+}
+
+fn arp_range(program: u8) -> (u8, u8) {
+    match program {
+        8..=15 => (60, 96),
+        46 | 104 => (48, 84),
+        0..=7 | 24..=31 => (48, 84),
+        _ => (55, 88),
+    }
+}
+
+fn arp_index(kind: SectionKind, step: usize, len: usize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    match kind {
+        SectionKind::Cadenza | SectionKind::Bridge => {
+            if (step / len) % 2 == 0 {
+                step % len
+            } else {
+                len - 1 - (step % len)
+            }
+        }
+        SectionKind::Outro => len - 1 - (step % len),
+        SectionKind::Exposition => [0usize, 2, 1, 2][step % 4].min(len - 1),
+        SectionKind::Climax => [0usize, 1, 2, 1][step % 4].min(len - 1),
+        _ => [0usize, 1, 2, 3, 2, 1][step % 6].min(len - 1),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn arrange_melody(
+    song: &mut Song,
+    section: &DescribedSection,
+    start_beat: f64,
+    beats_per_bar: f64,
+    spans: &[ChordSpan],
+    leads: &[&Voice],
+    double: Option<&Voice>,
+    root: i32,
+    mode: &str,
+    rng: &mut Rng,
+    theme_motif: &mut Option<ThemeMotif>,
+) {
+    if section.kind.is_cadenza() || leads.is_empty() {
+        return;
+    }
+    let block_bars = 4.min(section.bars.max(1));
+    let motif = if matches!(section.kind, SectionKind::Theme | SectionKind::Reprise) {
+        theme_motif.as_ref().map(|motif| motif.notes.clone())
+    } else {
+        None
+    }
+    .unwrap_or_else(|| {
+        generate_melody_motif(
+            section,
+            start_beat,
+            beats_per_bar,
+            spans,
+            block_bars,
+            root,
+            mode,
+            rng,
+        )
+    });
+    if matches!(section.kind, SectionKind::Theme | SectionKind::Reprise) && theme_motif.is_none() {
+        *theme_motif = Some(ThemeMotif {
+            notes: motif.clone(),
+        });
+    }
+
+    let section_end = start_beat + section.bars as f64 * beats_per_bar;
+    let blocks = section.bars.div_ceil(block_bars).max(1);
+    for block in 0..blocks {
+        let block_start = start_beat + (block * block_bars) as f64 * beats_per_bar;
+        let voice = leads[block as usize % leads.len()];
+        let octave = melody_octave(voice);
+        for note in &motif {
+            let note_start = block_start + note.start;
+            if note_start >= section_end {
+                break;
+            }
+            let chord = chord_at(spans, note_start);
+            let pitch = degree_pitch(root, mode, note.degree, octave);
+            let pitch = if note.strong || note.duration >= 1.5 {
+                chord.snap(pitch, 36, 100)
+            } else {
+                pitch
+            };
+            let duration = note.duration.min(section_end - note_start).max(0.08);
+            let velocity = (note.velocity as f32 + section.energy * 12.0).clamp(18.0, 120.0) as u8;
+            song.notes.push(Note {
+                start: note_start,
+                duration,
+                key: pitch,
+                velocity,
+                channel: voice.channel,
+                program: voice.program,
+                bank: 0,
+                percussion: false,
+            });
+        }
+        if (section.kind == SectionKind::Climax || section.energy >= 0.86)
+            && let Some(double) = double
+            && double.program != voice.program
+        {
+            let double_octave = if octave > 3 { octave - 1 } else { octave + 1 };
+            for note in &motif {
+                let note_start = block_start + note.start;
+                if note_start >= section_end {
+                    break;
+                }
+                let chord = chord_at(spans, note_start);
+                let pitch = degree_pitch(root, mode, note.degree, double_octave);
+                let pitch = if note.strong {
+                    chord.snap(pitch, 30, 96)
+                } else {
+                    pitch
+                };
+                let duration = note.duration.min(section_end - note_start).max(0.08);
+                song.notes.push(Note {
+                    start: note_start,
+                    duration,
+                    key: pitch,
+                    velocity: (note.velocity as f32 * 0.55).clamp(12.0, 80.0) as u8,
+                    channel: double.channel,
+                    program: double.program,
+                    bank: 0,
+                    percussion: false,
+                });
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn generate_melody_motif(
+    section: &DescribedSection,
+    start_beat: f64,
+    beats_per_bar: f64,
+    spans: &[ChordSpan],
+    bars: u32,
+    root: i32,
+    mode: &str,
+    rng: &mut Rng,
+) -> Vec<MelodyNote> {
+    let cells = melody_cells(section.kind);
+    if cells.is_empty() {
+        return Vec::new();
+    }
+    let mut notes = Vec::new();
+    let mut degree = 7 + rng.range(-2, 2);
+    for bar in 0..bars {
+        let bar_start = start_beat + bar as f64 * beats_per_bar;
+        let chord = chord_at(spans, bar_start + 0.01);
+        let cell = cells[rng.range(0, cells.len() as i32 - 1) as usize];
+        for (index, &(offset, duration)) in cell.iter().enumerate() {
+            if offset >= beats_per_bar {
+                continue;
+            }
+            if index > 0 && !section.kind.is_climax() && rng.chance(0.08) {
+                continue;
+            }
+            let strong = offset.fract().abs() < 1e-6 && (offset as i32 % 2 == 0 || offset == 0.0);
+            if strong {
+                degree = degree_near_chord(root, mode, degree, chord);
+            } else {
+                degree += rng.range(-2, 2);
+            }
+            degree = degree.clamp(2, 14);
+            let velocity = match section.kind {
+                SectionKind::Exposition => 58 + rng.range(-4, 6),
+                SectionKind::Theme | SectionKind::Reprise => 72 + rng.range(-4, 8),
+                SectionKind::Bridge => 68 + rng.range(-4, 8),
+                SectionKind::Climax => 88 + rng.range(-4, 10),
+                _ => 64 + rng.range(-4, 8),
+            }
+            .clamp(1, 127) as u8;
+            notes.push(MelodyNote {
+                start: bar as f64 * beats_per_bar + offset,
+                duration: duration.min(beats_per_bar - offset).max(0.1),
+                degree,
+                velocity,
+                strong,
+            });
+        }
+    }
+    notes
+}
+
+fn melody_cells(kind: SectionKind) -> &'static [&'static [(f64, f64)]] {
+    match kind {
+        SectionKind::Cadenza => &[],
+        SectionKind::Exposition => &[
+            &[(0.0, 2.0), (2.0, 1.0), (3.0, 1.0)],
+            &[(0.0, 1.0), (1.0, 1.0), (2.0, 2.0)],
+            &[(0.0, 1.5), (1.5, 0.5), (2.0, 1.0), (3.0, 1.0)],
+        ],
+        SectionKind::Theme | SectionKind::Reprise | SectionKind::Verse | SectionKind::Chorus => &[
+            &[(0.0, 1.0), (1.0, 0.5), (1.5, 0.5), (2.0, 1.0), (3.0, 1.0)],
+            &[(0.0, 1.5), (1.5, 0.5), (2.0, 1.0), (3.0, 1.0)],
+            &[(0.0, 1.0), (1.0, 1.0), (2.0, 0.5), (2.5, 0.5), (3.0, 1.0)],
+            &[(0.0, 2.0), (2.0, 1.0), (3.0, 0.5), (3.5, 0.5)],
+        ],
+        SectionKind::Bridge => &[
+            &[
+                (0.0, 0.5),
+                (0.5, 0.5),
+                (1.0, 0.5),
+                (1.5, 0.5),
+                (2.0, 1.0),
+                (3.0, 1.0),
+            ],
+            &[
+                (0.0, 0.5),
+                (0.5, 0.5),
+                (1.0, 1.0),
+                (2.0, 0.5),
+                (2.5, 0.5),
+                (3.0, 1.0),
+            ],
+        ],
+        SectionKind::Climax => &[
+            &[(0.0, 2.0), (2.0, 1.0), (3.0, 1.0)],
+            &[(0.0, 1.0), (1.0, 1.0), (2.0, 2.0)],
+            &[(0.0, 1.5), (1.5, 0.5), (2.0, 2.0)],
+        ],
+        SectionKind::Outro => &[&[(0.0, 2.0), (2.0, 2.0)]],
+        _ => &[
+            &[(0.0, 2.0), (2.0, 1.0), (3.0, 1.0)],
+            &[(0.0, 1.5), (1.5, 2.5)],
+        ],
+    }
+}
+
+fn degree_near_chord(root: i32, mode: &str, degree: i32, chord: &Chord) -> i32 {
+    let mut best = degree;
+    let mut best_distance = i32::MAX;
+    for candidate in (degree - 4)..=(degree + 4) {
+        let pitch = degree_pitch(root, mode, candidate, 4);
+        if chord.contains(pitch) {
+            let distance = (candidate - degree).abs();
+            if distance < best_distance {
+                best = candidate;
+                best_distance = distance;
+            }
+        }
+    }
+    best
+}
+
+fn melody_octave(voice: &Voice) -> i32 {
+    match voice.program {
+        60 | 42 => 3,
+        57 => 4,
+        0..=7 | 24..=31 => 4,
+        8..=15 | 40..=41 | 46 | 68 | 71 | 72..=79 => 5,
+        _ => 4,
+    }
+}
+
+fn arrange_percussion(
+    song: &mut Song,
+    section: &DescribedSection,
+    start_beat: f64,
+    beats_per_bar: f64,
+    voices: &[&Voice],
+    drums: bool,
+) {
+    if section.no_percussion {
+        return;
+    }
+    let has_kit = voices.iter().any(|voice| voice.percussion == Some(0));
+    let keys: Vec<u8> = voices
+        .iter()
+        .filter_map(|voice| voice.percussion)
+        .filter(|key| *key > 0)
+        .collect();
+    let kit = has_kit
+        || (keys.is_empty()
+            && drums
+            && matches!(section.kind, SectionKind::Exposition | SectionKind::Climax));
+    if keys.is_empty() && !kit {
+        return;
+    }
+    for bar in 0..section.bars {
+        let bar_start = start_beat + bar as f64 * beats_per_bar;
+        let velocity = (44.0 + section.energy * 26.0).clamp(20.0, 105.0) as u8;
+        let add = |song: &mut Song, offset: f64, key: u8, velocity: u8| {
+            if offset < beats_per_bar {
+                add_percussion_note(song, bar_start + offset, key, velocity);
+            }
+        };
+        if keys.contains(&62) {
+            add(song, 0.0, 62, velocity);
+            add(song, 2.0, 62, velocity.saturating_sub(6));
+        }
+        if keys.contains(&64) {
+            add(song, 1.5, 64, velocity.saturating_sub(8));
+            add(song, 3.5, 64, velocity.saturating_sub(8));
+        }
+        if keys.contains(&53) {
+            add(song, 3.0, 53, velocity.saturating_sub(4));
+        }
+        if keys.contains(&51) {
+            add(song, 1.0, 51, velocity.saturating_sub(8));
+            add(song, 3.0, 51, velocity.saturating_sub(8));
+        }
+        if keys.contains(&50) {
+            add(song, 3.5, 50, velocity.saturating_sub(2));
+        }
+        if keys.contains(&45) {
+            add(song, 0.0, 45, velocity.saturating_sub(4));
+        }
+        if keys.contains(&52) {
+            add(song, 3.0, 52, velocity.saturating_sub(6));
+        }
+        if keys.contains(&70) {
+            let steps = (beats_per_bar * 2.0) as u32;
+            for step in 0..steps {
+                add(song, step as f64 * 0.5, 70, velocity.saturating_sub(12));
+            }
+        }
+        if kit {
+            add(song, 0.0, 36, velocity);
+            add(song, 2.0, 36, velocity.saturating_sub(8));
+            add(song, 1.0, 38, velocity.saturating_sub(12));
+            add(song, 3.0, 38, velocity.saturating_sub(10));
+            let steps = (beats_per_bar * 2.0) as u32;
+            for step in 0..steps {
+                add(song, step as f64 * 0.5, 42, velocity.saturating_sub(24));
+            }
+        }
+    }
+}
+
+fn add_percussion_note(song: &mut Song, start: f64, key: u8, velocity: u8) {
+    if velocity == 0 {
+        return;
+    }
+    song.notes.push(Note {
+        start,
+        duration: 0.18,
+        key,
+        velocity,
+        channel: 9,
+        program: 0,
+        bank: 128,
+        percussion: true,
+    });
+}
+
+fn arrange_timpani(
+    song: &mut Song,
+    section: &DescribedSection,
+    spans: &[ChordSpan],
+    voice: Option<&Voice>,
+) {
+    if section.kind != SectionKind::Climax
+        && !section
+            .instruments
+            .iter()
+            .any(|instrument| instrument.role == InstrumentRole::Timpani)
+    {
+        return;
+    }
+    let Some(voice) = voice else {
+        return;
+    };
+    for span in spans {
+        let root = span.chord.bass_pitch(2);
+        let fifth = (root as i32 + 7).clamp(0, 127) as u8;
+        let velocity = (82.0 + section.energy * 20.0).clamp(70.0, 115.0) as u8;
+        song.notes.push(Note {
+            start: span.start,
+            duration: (span.end - span.start).clamp(0.2, 2.0),
+            key: root,
+            velocity,
+            channel: voice.channel,
+            program: voice.program,
+            bank: 0,
+            percussion: false,
+        });
+        if span.end - span.start >= 4.0 {
+            song.notes.push(Note {
+                start: span.start + 2.0,
+                duration: 2.0,
+                key: fifth,
+                velocity: velocity.saturating_sub(12),
+                channel: voice.channel,
+                program: voice.program,
+                bank: 0,
+                percussion: false,
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1262,6 +2741,90 @@ mod tests {
             assert!(note.start >= 0.0);
             assert!(note.velocity > 0);
         }
+    }
+
+    #[test]
+    fn long_form_descriptions_become_full_arrangements() {
+        let prompt = "Ember Archive is a two-minute arch-form piece in G dorian at 100 bpm.
+Section A: Opening Cadenza (4 bars). Harp and celesta over Gm9 to Cmaj7/G, without any percussion.
+Section B: Primary Theme (8 bars). Piano, ocarina, nylon guitar, slow strings and Pad 1, with chords Gm9 - Cmaj7/G - Gm9 - Ebmaj7.
+Section C: Closing Cadenza (4 bars). Harp and celesta fade out, loop restarts seamlessly.";
+        let composed = compose(options(prompt));
+        assert_eq!(composed.song.key, "G dorian");
+        assert!((composed.song.bpm - 100.0).abs() < 0.01);
+        assert_eq!(composed.song.sections.len(), 3);
+        assert!((composed.song.bars() - 16.0).abs() < 0.01);
+        assert!((composed.song.duration_seconds() - 38.4).abs() < 0.2);
+        assert!(
+            composed.song.notes.len() > 400,
+            "{} notes",
+            composed.song.notes.len()
+        );
+        assert!(composed.song.loop_end > composed.song.loop_start);
+
+        let programs: Vec<u8> = composed
+            .song
+            .analyze()
+            .parts
+            .iter()
+            .map(|part| part.program)
+            .collect();
+        for program in [0, 8, 24, 32, 46, 49, 79, 89] {
+            assert!(
+                programs.contains(&program),
+                "missing program {program}: {programs:?}"
+            );
+        }
+        // The opening cadenza has no percussion, and the closing cadenza is
+        // sparse rather than a drum feature.
+        assert!(
+            composed
+                .song
+                .notes
+                .iter()
+                .filter(|note| note.percussion)
+                .all(|note| note.start > 16.0)
+        );
+    }
+
+    #[test]
+    fn roman_progressions_select_the_expected_chords() {
+        let text = "Roman Test is a theme in A minor at 100 bpm.
+Section A: Verse (4 bars). Chords: i – iv – V7 – i.
+Section B: Chorus (4 bars). Chords: bVI – bVII – i.";
+        let description = crate::description::analyze(text);
+        let first = &description.sections[0];
+        let progression = choose_progression(first, &description, "A minor", "minor");
+        assert_eq!(
+            progression.iter().map(Chord::display).collect::<Vec<_>>(),
+            vec!["Am", "Dm", "E7", "Am"]
+        );
+        let second = &description.sections[1];
+        let progression = choose_progression(second, &description, "A minor", "minor");
+        assert_eq!(
+            progression.iter().map(Chord::display).collect::<Vec<_>>(),
+            vec!["F", "G", "Am"]
+        );
+    }
+
+    #[test]
+    fn long_form_arrangement_is_deterministic() {
+        let prompt = "Ashen Choir is a 16-bar theme in D minor at 90 bpm.
+Section A: Verse (8 bars). Chords: i – iv – V7 – i. Piano, strings, choir and bass.
+Section B: Chorus (8 bars). Chords: bVI – bVII – i – V7. French horns, timpani and choir.";
+        let a = compose(options(prompt));
+        let b = compose(options(prompt));
+        assert_eq!(a.song.notes, b.song.notes);
+        assert_eq!(a.song.sections, b.song.sections);
+    }
+
+    #[test]
+    fn long_form_without_sections_uses_the_generic_layout() {
+        let prompt = "D major theme with chords I – IV – V7 – vi and piano, strings, bass and flute at 100 bpm";
+        let composed = compose(options(prompt));
+        assert_eq!(composed.song.key, "D major");
+        assert!(!composed.song.sections.is_empty());
+        assert!(composed.song.notes.len() > 100);
     }
 
     #[test]
