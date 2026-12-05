@@ -17,7 +17,7 @@ use clap::Parser;
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2,
 };
-use rift_music::compose::ComposeOptions;
+use rift_music::compose::{ComposeOptions, PromptAnalysis};
 use rift_music::library::SongEntry;
 use rift_music::song::{Note, Song};
 use rift_music::soundfont::BankStatus;
@@ -27,7 +27,7 @@ use rodio::{Decoder, Sink};
 #[path = "engine.rs"]
 mod engine;
 
-use engine::{CacheTrackInfo, Engine, RenderResult, SongPatch};
+use engine::{CacheTrackInfo, ComposeResult, Engine, RenderResult, SongPatch};
 
 const GOLD: Color32 = Color32::from_rgb(220, 184, 98);
 const MINT: Color32 = Color32::from_rgb(126, 224, 158);
@@ -49,6 +49,15 @@ struct Cli {
     /// Dev: render this library id and start playback once the studio opens.
     #[arg(long, hide = true)]
     render_play: Option<String>,
+    /// Dev: prefill the compose prompt from a text file and open a new theme.
+    #[arg(long, hide = true)]
+    compose_prompt_file: Option<PathBuf>,
+    /// Dev: start composing as soon as the studio opens.
+    #[arg(long, hide = true)]
+    compose_now: bool,
+    /// Dev: open the delete confirmation for this library id.
+    #[arg(long, hide = true)]
+    delete_song: Option<String>,
 }
 
 fn main() -> Result<()> {
@@ -65,13 +74,17 @@ fn main() -> Result<()> {
         "Rift Music Studio",
         options,
         Box::new(move |cc| {
-            Ok(Box::new(Studio::new(
+            let mut studio = Studio::new(
                 cc,
                 cli.root,
                 cli.cache,
                 cli.screenshot,
                 cli.render_play,
-            )) as Box<dyn eframe::App>)
+                cli.compose_prompt_file,
+            );
+            studio.auto_compose = cli.compose_now;
+            studio.pending_delete = cli.delete_song;
+            Ok(Box::new(studio) as Box<dyn eframe::App>)
         }),
     )
     .map_err(|err| anyhow::anyhow!("{err}"))
@@ -169,6 +182,14 @@ impl Default for MetaForm {
     }
 }
 
+#[derive(Clone, Default)]
+struct AutoFields {
+    title: String,
+    key: String,
+    bpm: f64,
+    bars: u32,
+}
+
 struct ComposeForm {
     prompt: String,
     title: String,
@@ -178,6 +199,8 @@ struct ComposeForm {
     seed: u64,
     bank: String,
     loops: bool,
+    detected: String,
+    auto: AutoFields,
 }
 
 impl Default for ComposeForm {
@@ -191,7 +214,56 @@ impl Default for ComposeForm {
             seed: 0,
             bank: "osrs".into(),
             loops: true,
+            detected: String::new(),
+            auto: AutoFields::default(),
         }
+    }
+}
+
+impl ComposeForm {
+    /// Fill fields that the user has not edited. `force` is used by the
+    /// explicit Detect button and overwrites everything it can infer.
+    fn apply_detection(&mut self, analysis: &PromptAnalysis, force: bool) {
+        let previous = self.auto.clone();
+        let title = analysis.title.clone().unwrap_or_default();
+        if force || self.title.trim().is_empty() || self.title == previous.title {
+            self.title = title.clone();
+        }
+        let key = analysis.key.clone().unwrap_or_default();
+        if force || self.key.trim().is_empty() || self.key == previous.key {
+            self.key = key.clone();
+        }
+        let bpm = analysis.bpm.unwrap_or(0.0);
+        if force
+            || self.bpm <= 0.0
+            || (previous.bpm > 0.0 && (self.bpm - previous.bpm).abs() < 0.01)
+        {
+            self.bpm = bpm;
+        }
+        let bars = analysis.bars.unwrap_or(0);
+        if force || self.bars == 0 || (previous.bars > 0 && self.bars == previous.bars) {
+            self.bars = bars;
+        }
+        let lower = self.prompt.to_ascii_lowercase();
+        if force || (self.bank == "osrs" && lower.contains("rs3")) {
+            self.bank = if lower.contains("rs3") {
+                "rs3".into()
+            } else {
+                "osrs".into()
+            };
+        }
+        if force || (analysis.sections >= 2 && !analysis.loops) {
+            self.loops = analysis.loops;
+        } else if analysis.loops && !self.loops {
+            self.loops = true;
+        }
+        self.detected = analysis.summary.clone();
+        self.auto = AutoFields {
+            title,
+            key,
+            bpm,
+            bars,
+        };
     }
 }
 
@@ -238,6 +310,11 @@ struct Studio {
     render_started: Option<Instant>,
     play_after_render: bool,
     auto_render_play: Option<String>,
+    compose_rx: Option<Receiver<Result<ComposeResult>>>,
+    compose_started: Option<Instant>,
+    pending_delete: Option<String>,
+    delete_files: bool,
+    auto_compose: bool,
 }
 
 impl Studio {
@@ -247,6 +324,7 @@ impl Studio {
         cache: PathBuf,
         screenshot: Option<PathBuf>,
         render_play: Option<String>,
+        compose_prompt_file: Option<PathBuf>,
     ) -> Self {
         let engine = Engine::open(&root, &cache).unwrap_or_else(|err| {
             eprintln!("music ui: cannot open engine: {err:#}");
@@ -296,11 +374,29 @@ impl Studio {
             render_started: None,
             play_after_render: false,
             auto_render_play: render_play,
+            compose_rx: None,
+            compose_started: None,
+            pending_delete: None,
+            delete_files: false,
+            auto_compose: false,
         };
         studio.compose.bank = studio.bank.clone();
         studio.refresh_library();
-        if let Some(first) = studio.songs.first().map(|song| song.id.clone()) {
+        if let Some(path) = compose_prompt_file {
+            match std::fs::read_to_string(&path) {
+                Ok(text) => {
+                    studio.compose.prompt = text;
+                    studio.detect_compose_fields(false);
+                }
+                Err(err) => eprintln!(
+                    "music ui: cannot read compose prompt {}: {err}",
+                    path.display()
+                ),
+            }
+        } else if let Some(first) = studio.songs.first().map(|song| song.id.clone()) {
             studio.select_song(&first);
+        } else {
+            studio.detect_compose_fields(false);
         }
         Self::style(&cc.egui_ctx);
         studio
@@ -393,6 +489,7 @@ impl Studio {
         self.dirty = false;
         self.undo.clear();
         self.selected_note = None;
+        self.detect_compose_fields(false);
         self.info("New theme: describe it, then compose.");
     }
 
@@ -443,7 +540,23 @@ impl Studio {
         true
     }
 
-    fn compose(&mut self) {
+    fn detect_compose_fields(&mut self, force: bool) {
+        let analysis = rift_music::compose::analyze_prompt(&self.compose.prompt);
+        self.compose.apply_detection(&analysis, force);
+        if force {
+            if analysis.summary.is_empty() {
+                self.info("No recognisable structure in that description.");
+            } else {
+                self.info(format!("Detected {}", analysis.summary));
+            }
+        }
+    }
+
+    fn start_compose(&mut self) {
+        if self.compose_rx.is_some() || self.render_rx.is_some() {
+            self.info("Another compose or render is already running...");
+            return;
+        }
         let prompt = self.compose.prompt.trim().to_string();
         if prompt.is_empty() {
             self.fail("Describe the song first.");
@@ -461,22 +574,143 @@ impl Studio {
             loops: Some(self.compose.loops),
             drums: None,
         };
-        match self.engine.compose(options) {
+        let root = self.engine.root.clone();
+        let cache = self.engine.cache_path.clone();
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = (|| -> Result<ComposeResult> {
+                let mut engine = Engine::open(&root, &cache)?;
+                engine.compose(options)
+            })();
+            let _ = sender.send(result);
+        });
+        self.compose_rx = Some(receiver);
+        self.compose_started = Some(Instant::now());
+        self.error = None;
+        self.status = "Composing...".into();
+        eprintln!("music ui: compose start");
+    }
+
+    fn poll_compose(&mut self) {
+        let Some(receiver) = self.compose_rx.take() else {
+            return;
+        };
+        match receiver.try_recv() {
             Ok(result) => {
-                self.refresh_library();
-                let id = result.entry.id.clone();
-                self.select_song(&id);
-                if let Some(err) = result.render_error {
-                    self.fail(format!("MIDI saved, render failed: {err}"));
-                } else {
-                    self.info(format!(
-                        "Composed {} ({} notes)",
-                        result.entry.title,
-                        result.entry.bpm.round()
-                    ));
+                let elapsed = self
+                    .compose_started
+                    .take()
+                    .map(|start| start.elapsed().as_secs_f32())
+                    .unwrap_or(0.0);
+                match result {
+                    Ok(result) => {
+                        if let Err(err) = self.engine.reload() {
+                            self.fail(format!("composed, but reload failed: {err:#}"));
+                            return;
+                        }
+                        self.refresh_library();
+                        let id = result.entry.id.clone();
+                        self.select_song(&id);
+                        eprintln!(
+                            "music ui: compose done {} in {:.2}s",
+                            result.entry.id, elapsed
+                        );
+                        if let Some(err) = result.render_error {
+                            self.fail(format!("MIDI saved, render failed: {err}"));
+                        } else {
+                            self.info(format!(
+                                "Composed {} ({:.1}s) in {:.1}s",
+                                result.entry.title, result.entry.duration, elapsed
+                            ));
+                        }
+                    }
+                    Err(err) => self.fail(format!("{err:#}")),
                 }
             }
+            Err(TryRecvError::Empty) => {
+                self.compose_rx = Some(receiver);
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.compose_started = None;
+                self.fail("compose worker stopped unexpectedly");
+            }
+        }
+    }
+
+    fn delete_song(&mut self, id: &str) {
+        if self.compose_rx.is_some() {
+            self.fail("Wait for the current composition to finish before deleting a song.");
+            return;
+        }
+        self.player.stop();
+        let delete_files = self.delete_files;
+        match self.engine.remove_song(id, delete_files) {
+            Ok(removed) => {
+                self.refresh_library();
+                if self.selected.as_deref() == Some(id) {
+                    self.selected = None;
+                    self.song = None;
+                    self.dirty = false;
+                    self.undo.clear();
+                    self.selected_note = None;
+                }
+                if let Some(first) = self.songs.first().map(|song| song.id.clone()) {
+                    self.select_song(&first);
+                }
+                self.info(format!(
+                    "Deleted {}{}",
+                    removed.title,
+                    if delete_files { " and its files" } else { "" }
+                ));
+            }
             Err(err) => self.fail(format!("{err:#}")),
+        }
+    }
+
+    fn delete_modal(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.pending_delete.clone() else {
+            return;
+        };
+        let title = self
+            .engine
+            .library
+            .get(&id)
+            .map(|entry| entry.title.clone())
+            .unwrap_or_else(|| id.clone());
+        let mut open = true;
+        let mut confirm = false;
+        let mut cancel = false;
+        egui::Window::new("Delete song")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label(format!("Remove \"{title}\" from the library?"));
+                ui.checkbox(
+                    &mut self.delete_files,
+                    "Also delete the MIDI and rendered WAV",
+                );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Delete").color(Color32::WHITE))
+                                .fill(Color32::from_rgb(154, 62, 50)),
+                        )
+                        .clicked()
+                    {
+                        confirm = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if confirm {
+            self.delete_song(&id);
+            self.pending_delete = None;
+        } else if cancel || !open {
+            self.pending_delete = None;
         }
     }
 
@@ -514,8 +748,8 @@ impl Studio {
     }
 
     fn start_render(&mut self, play_after: bool) {
-        if self.render_rx.is_some() {
-            self.info("A render is already running...");
+        if self.render_rx.is_some() || self.compose_rx.is_some() {
+            self.info("Another render or compose is already running...");
             return;
         }
         let Some(id) = self.selected.clone() else {
@@ -836,20 +1070,26 @@ impl Studio {
                                 continue;
                             }
                             let selected = self.selected.as_deref() == Some(entry.id.as_str());
-                            let response = ui.add(
-                                egui::Button::new(
-                                    RichText::new(&entry.title).size(13.0).color(if selected {
-                                        BG
-                                    } else {
-                                        INK
-                                    }),
-                                )
-                                .fill(if selected { GOLD } else { Color32::TRANSPARENT })
-                                .min_size(Vec2::new(ui.available_width(), 0.0)),
-                            );
-                            if response.clicked() {
-                                self.select_song(&entry.id);
-                            }
+                            ui.horizontal(|ui| {
+                                let row_width = (ui.available_width() - 24.0).max(80.0);
+                                let response =
+                                    ui.add(
+                                        egui::Button::new(
+                                            RichText::new(&entry.title)
+                                                .size(13.0)
+                                                .color(if selected { BG } else { INK }),
+                                        )
+                                        .fill(if selected { GOLD } else { Color32::TRANSPARENT })
+                                        .min_size(Vec2::new(row_width, 0.0)),
+                                    );
+                                if response.clicked() {
+                                    self.select_song(&entry.id);
+                                }
+                                if ui.small_button("x").on_hover_text("Delete song").clicked() {
+                                    self.pending_delete = Some(entry.id.clone());
+                                    self.delete_files = false;
+                                }
+                            });
                             ui.label(
                                 RichText::new(format!(
                                     "{} | {} | {:.0} BPM | {:.0}s",
@@ -1097,6 +1337,20 @@ impl Studio {
                         );
                     }
                 }
+                ui.separator();
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Delete song").color(Color32::from_rgb(238, 180, 168)),
+                        )
+                        .fill(Color32::from_rgb(74, 36, 31)),
+                    )
+                    .clicked()
+                    && let Some(id) = self.selected.clone()
+                {
+                    self.pending_delete = Some(id);
+                    self.delete_files = false;
+                }
             });
     }
 
@@ -1109,19 +1363,37 @@ impl Studio {
                 .color(GOLD),
         );
         ui.label(
-            RichText::new("Describe a mood, place, tempo and palette. The engine writes editable MIDI, then renders the WAV.")
+            RichText::new("Describe a mood or paste a full programme note. The engine reads sections, timings, roman numerals, chords and instruments, writes editable MIDI, then renders the WAV.")
                 .size(11.0)
                 .color(MUTED),
         );
         ui.add_space(8.0);
-        ui.add(
+        let prompt_response = ui.add(
             egui::TextEdit::multiline(&mut self.compose.prompt)
-                .desired_rows(4)
+                .desired_rows(5)
                 .desired_width(f32::INFINITY)
                 .hint_text(
-                    "e.g. petrified jungle battle in D minor, 32 bars, war drums and pan flute",
+                    "Paste a one-line prompt or a full programme note with sections, timings, chords and instruments.",
                 ),
         );
+        if prompt_response.changed() {
+            self.detect_compose_fields(false);
+        }
+        if !self.compose.detected.is_empty() {
+            ui.label(
+                RichText::new(format!("Detected: {}", self.compose.detected))
+                    .size(10.0)
+                    .color(MINT),
+            );
+        } else {
+            ui.label(
+                RichText::new(
+                    "Title, BPM, key and bars fill automatically when the text names them.",
+                )
+                .size(10.0)
+                .color(MUTED),
+            );
+        }
         egui::Grid::new("compose_grid")
             .num_columns(4)
             .spacing([10.0, 8.0])
@@ -1146,7 +1418,7 @@ impl Studio {
                 ui.label("Bars (0 auto)");
                 ui.add(
                     egui::DragValue::new(&mut self.compose.bars)
-                        .range(0..=128)
+                        .range(0..=2048)
                         .speed(1.0),
                 );
                 ui.end_row();
@@ -1162,12 +1434,35 @@ impl Studio {
                 ui.end_row();
             });
         ui.add_space(8.0);
-        if ui
-            .add(egui::Button::new(RichText::new("COMPOSE + RENDER").strong()).fill(GOLD))
-            .clicked()
-        {
-            self.compose();
-        }
+        let compose_ready = self.compose_rx.is_none() && self.render_rx.is_none();
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    compose_ready,
+                    egui::Button::new(RichText::new("COMPOSE + RENDER").strong()).fill(GOLD),
+                )
+                .clicked()
+            {
+                self.start_compose();
+            }
+            if ui
+                .add_enabled(compose_ready, egui::Button::new("Detect from text"))
+                .clicked()
+            {
+                self.detect_compose_fields(true);
+            }
+            if let Some(start) = self.compose_started {
+                ui.spinner();
+                ui.label(
+                    RichText::new(format!(
+                        "composing... {:.1}s",
+                        start.elapsed().as_secs_f32()
+                    ))
+                    .size(10.0)
+                    .color(GOLD),
+                );
+            }
+        });
         ui.add_space(18.0);
         ui.separator();
         ui.label(
@@ -1497,6 +1792,11 @@ impl eframe::App for Studio {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.frames += 1;
         self.poll_render();
+        self.poll_compose();
+        if self.auto_compose {
+            self.auto_compose = false;
+            self.start_compose();
+        }
         if let Some(id) = self.auto_render_play.take() {
             self.select_song(&id);
             self.render_and_play();
@@ -1552,7 +1852,17 @@ impl eframe::App for Studio {
                         self.player.set_volume(volume);
                     }
                     ui.separator();
-                    if let Some(start) = self.render_started {
+                    if let Some(start) = self.compose_started {
+                        ui.spinner();
+                        ui.label(
+                            RichText::new(format!(
+                                "Composing... {:.1}s",
+                                start.elapsed().as_secs_f32()
+                            ))
+                            .size(11.0)
+                            .color(GOLD),
+                        );
+                    } else if let Some(start) = self.render_started {
                         ui.spinner();
                         ui.label(
                             RichText::new(format!(
@@ -1585,6 +1895,7 @@ impl eframe::App for Studio {
                 });
             });
         self.editor_panel(ctx);
+        self.delete_modal(ctx);
         ctx.request_repaint_after(std::time::Duration::from_millis(120));
     }
 }

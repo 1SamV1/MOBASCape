@@ -75,18 +75,24 @@ dark OSRS-styled studio with:
 
 - the song library and live filter;
 - prompt composer with bank, key, BPM, bars, seed and loop controls;
+- automatic field detection: pasting a description fills the title, BPM, key
+  and bar count, and shows a short detection summary; **Detect from text**
+  reapplies it after manual edits;
 - a piano roll: click empty space to add a note, drag to move it, right-click
   to erase, hover for key/velocity, and inspect start/length/velocity/program
   in the right panel;
 - save, undo, transpose, quantize, render, render-and-play, and OST assignment;
+- delete a song from the library or inspector, with a confirmation dialog and
+  an optional "also delete MIDI and WAV" checkbox;
 - cache track browsing/import and SoundFont status;
 - drag-and-drop MIDI/WAV/OGG/MP3 import.
 
 `--screenshot <png>` is a development flag that captures the studio and exits.
-Rendering runs on a worker thread, so the piano roll stays responsive. If the
-rendered WAV is already newer than the MIDI for the selected bank, **Render +
-Play** reuses it immediately instead of rendering again. The status bar shows
-render time, playback and whether an audio device is available.
+Composition and rendering both run on worker threads, so the piano roll stays
+responsive even for a five-minute arrangement. If the rendered WAV is already
+newer than the MIDI for the selected bank, **Render + Play** reuses it
+immediately instead of rendering again. The status bar shows compose/render
+time, playback and whether an audio device is available.
 
 The UI uses the same library, MIDI and rendering paths as the CLI and MCP
 server, so edits are immediately available to the game and the MCP tools.
@@ -173,18 +179,64 @@ The prompt parser understands:
 Everything is deterministic. The same prompt and seed produce the same MIDI.
 Change the seed for a variation.
 
-Arrangement: intro, verse, chorus, climax and outro (or an intro/loop pair for
-looping beds). The generator writes:
+### Long-form programme notes
 
-- pad chords on channel 3 (GM strings/pad);
-- bass on channel 2;
-- arpeggio on channel 4;
-- lead melody on channel 0 (with an octave double in the chorus);
-- optional sparkle on channel 5;
-- percussion on channel 9, bank 128, when accepted.
+The same parser accepts a full description. A prompt file is the easiest way
+to pass one:
 
-Sections carry `start`/`end` beats and an intensity value. The story returned
-by the tool lists the key, tempo, sections and palette.
+```sh
+rift-music analyze --prompt-file song.txt
+rift-music compose --prompt-file song.txt --bank osrs
+```
+
+`analyze` prints the detected fields without writing anything. It reports the
+title, BPM, key, bars, duration, section count, instruments, chords and a
+one-line summary. The studio uses the same analysis to autofill its form while
+you type or paste.
+
+The parser reads:
+
+- a title from the first sentence (`<title> is a ...`) or an explicit
+  `titled` / `called` phrase;
+- tempo, key/mode and time signature from prose (`110 BPM`, `G Dorian`,
+  `4/4`);
+- labelled sections such as
+  `Section A: Opening Cadenza (~16 bars | 0:00-0:35)`;
+- section clock ranges, using them to derive bar counts when they agree with
+  the written count; the close-out cadenza in the reference example is
+  stretched to 14 bars so the piece lands at 5:27 rather than truncating;
+- chord symbols (`Gm9`, `Cmaj7/G`, `Ebmaj7`) and roman numerals
+  (`I - iv - V7 - vi`, `bVI`, `V7/V`, `I6`, `I64`);
+- instrument names from the orchestration prose and tables, mapped to General
+  MIDI programs and roles (`lead`, `harmony`, `arp`, `bass`, `pad`, `choir`,
+  `percussion`, `timpani`).
+
+Roman numerals are interpreted in the detected key. Plain numerals follow the
+mode (`VI` in A minor is F); accidentals are measured from the major scale, so
+`bVI` and `bVII` in A minor are F and G. Secondary dominants (`V7/V`) and
+inversions (`I6`) are supported. Chord symbols accept ASCII and Unicode
+accidentals (`Bb` or `B♭`).
+
+The long-form arranger uses the section map instead of a fixed pop layout:
+
+- a chord plan per section, built from the written progression or a modal
+  fallback that uses the vocabulary found in the text (for example G Dorian
+  `Gm9` / `Cmaj7/G` with a borrowed `Ebmaj7`);
+- sustained strings, pads and choir with close voicings;
+- bass patterns that follow the section energy and chord roots;
+- harp, celesta, piano and guitar arpeggios, including the opening and closing
+  cadenzas;
+- a four-bar melody cell relayed between the section's lead instruments
+  (ocarina -> piano -> nylon guitar), with strong-beat notes snapped to the
+  current chord;
+- congas, ride bells, china cymbals and toms where the text names them;
+- timpani and low choir at the climax;
+- a quiet loop tail at the end when the description asks for a seamless loop.
+
+Short prompts still use the original intro/verse/chorus/climax/outro generator
+with its fixed palette. Sections carry `start`/`end` beats and an intensity
+value. The story returned by the tool lists the key, tempo, sections, palette
+and detected harmony.
 
 ## 6. Fine tuning
 
@@ -323,7 +375,7 @@ Tools:
 | Area | Tools |
 |---|---|
 | library | `library_list`, `library_reload`, `library_get`, `library_remove` |
-| compose | `compose_song`, `import_midi`, `import_audio` |
+| compose | `analyze_prompt`, `compose_song`, `import_midi`, `import_audio` |
 | edit | `song_get`, `song_set_notes`, `song_patch`, `song_set_tempo`, `song_transpose`, `song_quantize`, `song_analyze` |
 | render | `render_song` |
 | banks | `soundfonts_list`, `soundfont_presets`, `soundfont_fetch` |
@@ -353,7 +405,8 @@ cargo test -p rift-client music::
 ```
 
 Tests cover MIDI round-trips, tempo maps, transposition, quantization,
-deterministic composition, WAV I/O, library/OST edits, MCP initialization,
+deterministic composition, long-form section/chord/instrument analysis, roman
+numerals and borrowed harmony, WAV I/O, library/OST edits, MCP initialization,
 SoundFont registry defaults, and the client's custom-file pick parsing. SF2
 rendering itself is exercised manually when a bank is installed; no Jagex asset
 is required in CI.

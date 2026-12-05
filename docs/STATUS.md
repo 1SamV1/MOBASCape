@@ -17,7 +17,7 @@ Last updated: splash-first AppImage and Tribal Arena, 2026-12-05.
   reuses the item cache instead of re-baking every icon. On this machine the
   first rendered frame went from **21.7 s to 6.2–6.4 s** warm; cold caches add
   about a second. The splash covers the whole load.
-- **Tribal Arena** is the character-select bed: 24 bars, 128 BPM, E dorian,
+- **Tribal Arena** is the character-select bed: 24 bars, 100 BPM, E dorian,
   tribal war drums, marimba, pan flute and low choir, rendered through the
   local OSRS bank and assigned to `select`. The MIDI and library entry are
   committed; the WAV stays under `.cache`. If the WAV is missing, the client
@@ -28,7 +28,10 @@ Last updated: splash-first AppImage and Tribal Arena, 2026-12-05.
   starts the game, and installs as the MobaScape Music Studio menu entry. It
   has the song library, prompt composer, piano-roll note editing,
   save/undo/transpose/quantize, render and audition, cache import and OST
-  assignment.
+  assignment. The composer reads long-form programme notes (sections,
+  timings, roman numerals, chords and orchestration), autofills the form from
+  the text, composes/renders on worker threads, and can delete songs with a
+  confirmation dialog.
 - **MCP** is configured in the local OpenCode config as `rift-music` with the
   release binary and repository root; no music assets are committed.
 - Checked: `cargo test --workspace`, `cargo clippy --workspace --all-targets
