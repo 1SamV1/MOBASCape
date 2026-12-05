@@ -1,6 +1,33 @@
 # Status
 
-Last updated: music engine and live OST, 2026-12-05.
+Last updated: splash-first AppImage and Tribal Arena, 2026-12-05.
+
+## 2026-12-05 — Splash-first AppImage, fast startup and Tribal Arena
+
+- **The AppImage now opens on an original 3D splash.** `crates/splash` is a
+  tiny softbuffer/winit process that shows `tools/appimage/splash.png` (a
+  procedural Blender scene, source in `tools/appimage/splash_scene.py`) and
+  "RIFT / MOBASCAPE / STARTING..." immediately, then exits when the client
+  writes its first-frame handoff marker.
+- **Fast launch.** The default AppImage path skips git and cargo and runs the
+  bundled snapshot client. `MOBASCAPE_LIVE=1` builds the checkout (no fetch);
+  `MOBASCAPE_UPDATE=1` fetches + builds. Help-launch time is ~0.04 s warm.
+- **Loading work cut.** Item icons and hero portraits now bake in parallel and
+  persist under `.cache/item_icons` / `.cache/hero_portraits`; the live theme
+  reuses the item cache instead of re-baking every icon. On this machine the
+  first rendered frame went from **21.7 s to 6.2–6.4 s** warm; cold caches add
+  about a second. The splash covers the whole load.
+- **Tribal Arena** is the character-select bed: 24 bars, 128 BPM, E dorian,
+  tribal war drums, marimba, pan flute and low choir, rendered through the
+  local OSRS bank and assigned to `select`. The MIDI and library entry are
+  committed; the WAV stays under `.cache`. If the WAV is missing, the client
+  falls back to the slot's cache track (`Scape Main`).
+- **MCP** is configured in the local OpenCode config as `rift-music` with the
+  release binary and repository root; no music assets are committed.
+- Checked: `cargo test --workspace`, `cargo clippy --workspace --all-targets
+  -- -D warnings`, and the AppImage launch path. Splash marker and first-frame
+  handoff were observed; the AppImage log reported `startup: first frame after
+  6.2 s`.
 
 ## 2026-12-05 — Music engine, SF2 rendering and live OST
 

@@ -167,7 +167,7 @@ pub fn load_with_items_minimap_and_portrait(
         );
     }
     for (key, item_id) in items {
-        match crate::item_icons::bake(cache, *item_id) {
+        match crate::item_icons::load_or_bake(cache, *item_id) {
             Ok(image) => builder.sprite(&format!("icon.item.{key}"), image),
             Err(err) => tracing::warn!("item icon {key} ({item_id}): {err:#}"),
         }

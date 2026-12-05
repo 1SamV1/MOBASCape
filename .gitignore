@@ -1,5 +1,5 @@
 /target
-/.cache
+.cache/
 /assets
 *.log
 .DS_Store

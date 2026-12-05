@@ -8,6 +8,7 @@ members = [
     "crates/client",
     "crates/music",
     "crates/music-tool",
+    "crates/splash",
     "crates/appimage",
 ]
 

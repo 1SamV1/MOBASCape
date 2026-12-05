@@ -41,6 +41,8 @@ mod wield;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
@@ -51,7 +53,7 @@ use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Window, WindowId};
+use winit::window::{Window, WindowId, WindowLevel};
 
 use crate::animated::{AnimatedScene, BuyOutcome, FloatStyle, UnitKind};
 use crate::champion::ChampionConfig;
@@ -372,6 +374,108 @@ struct Cli {
     demo_scoreboard: bool,
 }
 
+/// Bake all hero-select portraits across the available cores, with a disk
+/// cache so later launches skip the CPU rasteriser entirely.
+fn bake_portraits_parallel(
+    cache: &Cache,
+    champions: &[ChampionConfig],
+) -> Vec<Result<image::RgbaImage>> {
+    let count = champions.len();
+    let mut results: Vec<Option<Result<image::RgbaImage>>> = (0..count).map(|_| None).collect();
+    if count == 0 {
+        return Vec::new();
+    }
+    let workers = std::thread::available_parallelism()
+        .map(|cores| cores.get())
+        .unwrap_or(1)
+        .min(8)
+        .min(count);
+    let next = AtomicUsize::new(0);
+    let (sender, receiver) = mpsc::channel();
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let sender = sender.clone();
+            let next = &next;
+            scope.spawn(move || {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= count {
+                        break;
+                    }
+                    let champion = &champions[index];
+                    let image = portraits::load_or_bake_portrait(
+                        cache,
+                        &champion.id,
+                        champion.model,
+                        &champion.attachments,
+                        champion.idle,
+                    );
+                    if sender.send((index, image)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(sender);
+        for (index, image) in receiver {
+            results[index] = Some(image);
+        }
+    });
+    results
+        .into_iter()
+        .map(|image| image.unwrap_or_else(|| Err(anyhow::anyhow!("portrait worker stopped early"))))
+        .collect()
+}
+
+/// Item icons are independent cache renders; fan them out and persist them so
+/// the shop does not cost several seconds on every launch.
+fn bake_item_icons_parallel(
+    cache: &Cache,
+    items: &[(String, u32)],
+) -> Vec<Result<rift_ui::atlas::Image>> {
+    let count = items.len();
+    let mut results: Vec<Option<Result<rift_ui::atlas::Image>>> =
+        (0..count).map(|_| None).collect();
+    if count == 0 {
+        return Vec::new();
+    }
+    let workers = std::thread::available_parallelism()
+        .map(|cores| cores.get())
+        .unwrap_or(1)
+        .min(8)
+        .min(count);
+    let next = AtomicUsize::new(0);
+    let (sender, receiver) = mpsc::channel();
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let sender = sender.clone();
+            let next = &next;
+            scope.spawn(move || {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= count {
+                        break;
+                    }
+                    let image = crate::item_icons::load_or_bake(cache, items[index].1);
+                    if sender.send((index, image)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(sender);
+        for (index, image) in receiver {
+            results[index] = Some(image);
+        }
+    });
+    results
+        .into_iter()
+        .map(|image| {
+            image.unwrap_or_else(|| Err(anyhow::anyhow!("item icon worker stopped early")))
+        })
+        .collect()
+}
+
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -605,7 +709,12 @@ fn main() -> Result<()> {
         }
     });
 
+    let phase = Instant::now();
     let mut ui_atlas = ui_assets::UiAtlas::load_with_cache(&cache)?;
+    tracing::info!(
+        "startup: ui atlas {:.0} ms",
+        phase.elapsed().as_secs_f32() * 1000.0
+    );
     // Cache-rendered inventory icons for every shop item, so the legacy HUD
     // never falls back to a coloured placeholder or an external PNG. The
     // teleport scroll's slot uses an OSRS teleport scroll item the same way.
@@ -616,9 +725,11 @@ fn main() -> Result<()> {
         .filter_map(|item| item.obj.map(|obj| (item.id.clone(), obj)))
         .chain(std::iter::once((scroll::ICON_KEY.to_string(), scroll_item)))
         .collect();
-    for (id, obj) in &icon_objs {
+    let phase = Instant::now();
+    let icons = bake_item_icons_parallel(&cache, &icon_objs);
+    for ((id, obj), icon) in icon_objs.iter().zip(icons) {
         let (id, obj) = (id.as_str(), *obj);
-        match crate::item_icons::bake(&cache, obj) {
+        match icon {
             Ok(icon) => {
                 let mut raw = Vec::with_capacity(icon.pixels.len() * 4);
                 for pixel in &icon.pixels {
@@ -633,6 +744,11 @@ fn main() -> Result<()> {
             Err(err) => tracing::warn!("item icon {id} ({obj}): {err:#}"),
         }
     }
+    tracing::info!(
+        "startup: item icons {:.0} ms",
+        phase.elapsed().as_secs_f32() * 1000.0
+    );
+    let phase = Instant::now();
     // Every champion's cache ability icons, keyed like the assembled
     // interface's `icon.ability.*` roles. The legacy bar asks for the same
     // key, so hero select and champion swaps need no atlas rebuild.
@@ -647,6 +763,11 @@ fn main() -> Result<()> {
             }
         }
     }
+    tracing::info!(
+        "startup: ability icons {:.0} ms",
+        phase.elapsed().as_secs_f32() * 1000.0
+    );
+    let phase = Instant::now();
     // The battle spells' OSRS spellbook icons, for the D and F slots and
     // the hero select picker.
     let spell_icons: Vec<(String, u32)> = spells::SpellBook::load()
@@ -659,26 +780,36 @@ fn main() -> Result<()> {
             tracing::warn!("spell icon {key} ({sprite}): {err:#}");
         }
     }
+    tracing::info!(
+        "startup: spell icons {:.0} ms",
+        phase.elapsed().as_secs_f32() * 1000.0
+    );
     let mut live_portrait = None;
     if hero_select_open {
-        for champion in &champions {
-            match portraits::bake_portrait(
-                &cache,
-                champion.model,
-                &champion.attachments,
-                champion.idle,
-            ) {
+        let portrait_phase = Instant::now();
+        let images = bake_portraits_parallel(&cache, &champions);
+        for (champion, image) in champions.iter().zip(images) {
+            match image {
                 Ok(image) => ui_atlas.add_hero_portrait(&champion.id, &image),
                 Err(err) => tracing::warn!("hero portrait {}: {err:#}", champion.id),
             }
         }
+        tracing::info!(
+            "startup: hero portraits {:.0} ms",
+            portrait_phase.elapsed().as_secs_f32() * 1000.0
+        );
     } else if cli.ui_live {
         // One cache-baked portrait fills the player's team frame without
         // forcing every champion through the CPU rasteriser.
-        match portraits::bake_portrait(&cache, champion.model, &champion.attachments, champion.idle)
-        {
+        match portraits::load_or_bake_portrait(
+            &cache,
+            &champion.id,
+            champion.model,
+            &champion.attachments,
+            champion.idle,
+        ) {
             Ok(image) => {
-                tracing::info!("team portrait: {} baked for the live frames", champion.id);
+                tracing::info!("team portrait: {} ready for the live frames", champion.id);
                 live_portrait = Some(image);
             }
             Err(err) => tracing::warn!("team portrait {}: {err:#}", champion.id),
@@ -686,6 +817,7 @@ fn main() -> Result<()> {
     }
     // Bake a real terrain map for the minimap from the scene colours.
     // Coloured from the same cache textures the world shader paints with.
+    let phase = Instant::now();
     let palette = minimap::Palette::from_cache(&cache, &scene)
         .inspect_err(|err| tracing::warn!("minimap palette: {err:#}; using floor colours"))
         .ok();
@@ -696,6 +828,10 @@ fn main() -> Result<()> {
         palette.as_ref(),
     );
     ui_atlas.add_minimap(&minimap_image);
+    tracing::info!(
+        "startup: minimap {:.0} ms",
+        phase.elapsed().as_secs_f32() * 1000.0
+    );
     let ui_atlas = Arc::new(ui_atlas);
     // The stage 3 interface's theme, only when its dev screen was asked for.
     let item_icons: Vec<(String, u32)> = if cli.ui_live {
@@ -728,6 +864,7 @@ fn main() -> Result<()> {
         sprites: ability_icon_sprites.clone(),
         portrait_for: live_portrait.as_ref().map(|_| champion.id.clone()),
     });
+    let phase = Instant::now();
     let ui_theme = if cli.ui_test || cli.ui_theme_sheet || cli.ui_layout || cli.ui_live {
         let theme = theme_file::load_with_items_minimap_and_portrait(
             &cache,
@@ -752,6 +889,10 @@ fn main() -> Result<()> {
     } else {
         None
     };
+    tracing::info!(
+        "startup: ui theme {:.0} ms",
+        phase.elapsed().as_secs_f32() * 1000.0
+    );
     let initial_player = animated.player_index;
     let champion_indices: Vec<usize> = animated
         .units
@@ -972,6 +1113,7 @@ fn main() -> Result<()> {
         last_frame: Instant::now(),
         title_timer: 0.0,
         title_frames: 0,
+        splash_handoff: 0.0,
     };
     event_loop.run_app(&mut app)?;
     Ok(())
@@ -1195,6 +1337,9 @@ struct App {
     last_frame: Instant,
     title_timer: f32,
     title_frames: u32,
+    /// AppImage splash handoff: keep the freshly opened client above other
+    /// windows briefly, then return to normal stacking.
+    splash_handoff: f32,
 }
 
 impl ApplicationHandler for App {
@@ -1205,6 +1350,7 @@ impl ApplicationHandler for App {
 
         let attributes = Window::default_attributes()
             .with_title("Rift - Karamja")
+            .with_active(true)
             .with_inner_size(winit::dpi::LogicalSize::new(
                 self.window_size.0,
                 self.window_size.1,
@@ -1798,6 +1944,16 @@ impl ApplicationHandler for App {
                         "startup: first frame after {:.1} s",
                         self.startup.elapsed().as_secs_f32()
                     );
+                    // The AppImage splash waits for this marker instead of
+                    // guessing a duration. It is deliberately best-effort.
+                    if let Ok(path) = std::env::var("MOBASCAPE_SPLASH_DONE") {
+                        let _ = std::fs::write(path, b"ready");
+                    }
+                    if let Some(window) = self.window.as_ref() {
+                        window.set_window_level(WindowLevel::AlwaysOnTop);
+                        window.focus_window();
+                        self.splash_handoff = 20.0;
+                    }
                 }
                 if self.hot_shaders {
                     self.shader_poll_frames += 1;
@@ -2021,6 +2177,19 @@ impl App {
             .unwrap_or_else(|| (now - self.last_frame).as_secs_f32().min(0.1));
         self.last_frame = now;
         self.app_time += dt;
+        if self.splash_handoff > 0.0 {
+            self.splash_handoff -= dt;
+            if let Some(window) = self.window.as_ref() {
+                // Keep the game above the browser until the window manager
+                // gives it focus (or the grace period expires). KWin often
+                // refuses the initial focus request while the splash is
+                // closing.
+                if window.has_focus() || self.splash_handoff <= 0.0 {
+                    window.set_window_level(WindowLevel::Normal);
+                    self.splash_handoff = 0.0;
+                }
+            }
+        }
         self.tick_career(dt);
         // Music follows the screen: menu, drafting, the match, its ending.
         let mood = if self.menu.open {
@@ -4176,8 +4345,9 @@ impl App {
         if inputs.portrait_for.as_deref() == Some(champion.id.as_str()) {
             return;
         }
-        let portrait = match portraits::bake_portrait(
+        let portrait = match portraits::load_or_bake_portrait(
             &self.cache,
+            &champion.id,
             champion.model,
             &champion.attachments,
             champion.idle,

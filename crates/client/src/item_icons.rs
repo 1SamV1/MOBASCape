@@ -14,6 +14,38 @@ use rift_ui::atlas::Image;
 pub const ICON_SIZE: u32 = 32;
 const LIGHT: Vec3 = Vec3::new(-0.35, 0.78, 0.52);
 
+/// Bake once, then reuse the PNG from `.cache/item_icons/`. Item ids are
+/// stable for the pinned cache; bump the version if the rasteriser changes.
+pub fn load_or_bake(cache: &Cache, item_id: u32) -> Result<Image> {
+    const ITEM_CACHE_VERSION: u32 = 1;
+    let path = std::path::Path::new(".cache/item_icons")
+        .join(format!("v{ITEM_CACHE_VERSION}_{item_id}.png"));
+    if let Ok(image) = image::open(&path) {
+        let image = image.to_rgba8();
+        let pixels = image
+            .pixels()
+            .map(|pixel| [pixel[0], pixel[1], pixel[2], pixel[3]])
+            .collect();
+        return Ok(Image::new(
+            image.width() as usize,
+            image.height() as usize,
+            pixels,
+        ));
+    }
+    let icon = bake(cache, item_id)?;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut image = image::RgbaImage::new(icon.width as u32, icon.height as u32);
+    for (x, y, pixel) in image.enumerate_pixels_mut() {
+        *pixel = image::Rgba(icon.pixels[(y * icon.width as u32 + x) as usize]);
+    }
+    if let Err(err) = image.save(&path) {
+        tracing::warn!("item icon cache {}: {err}", path.display());
+    }
+    Ok(icon)
+}
+
 pub fn bake(cache: &Cache, item_id: u32) -> Result<Image> {
     let data = cache
         .config(10, item_id)

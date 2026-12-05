@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Build dist/MobaScape-x86_64.AppImage: a launcher that updates, rebuilds and
-# runs this checkout on every start (see tools/appimage/AppRun). It only needs
-# rebuilding when the launcher itself changes or the checkout moves; game
-# updates are picked up automatically.
+# Build dist/MobaScape-x86_64.AppImage: a splash-first launcher around the
+# current checkout. The default launch runs the bundled snapshot immediately;
+# MOBASCAPE_LIVE=1 builds the checkout, MOBASCAPE_UPDATE=1 fetches and builds.
+# Rebuild this AppImage when the client, splash or artwork changes.
 #
 # Contents: AppRun, desktop file, icon, the checkout path and a snapshot
 # rift-client binary as a fallback. No cache, no assets/: Jagex data never
@@ -18,14 +18,20 @@ SRC="$ROOT/tools/appimage"
 APPDIR="$ROOT/target/appimage/MobaScape.AppDir"
 OUT="$ROOT/dist/MobaScape-x86_64.AppImage"
 
-echo "==> building rift-client and the AppImage packer (release)"
-cargo build --release -p rift-client -p rift-appimage --manifest-path "$ROOT/Cargo.toml"
+echo "==> building rift-client, rift-splash and the AppImage packer (release)"
+cargo build --release -p rift-client -p rift-splash -p rift-appimage --manifest-path "$ROOT/Cargo.toml"
 
 echo "==> staging $APPDIR"
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps"
 install -m755 "$SRC/AppRun" "$APPDIR/AppRun"
 install -m755 "$ROOT/target/release/rift-client" "$APPDIR/usr/bin/rift-client"
+install -m755 "$ROOT/target/release/rift-splash" "$APPDIR/usr/bin/rift-splash"
+install -m644 "$SRC/splash.png" "$APPDIR/splash.png"
+# Smaller payload = faster first extraction; keep it best-effort.
+if command -v strip >/dev/null 2>&1; then
+    strip --strip-all "$APPDIR/usr/bin/rift-client" "$APPDIR/usr/bin/rift-splash" 2>/dev/null || true
+fi
 install -m644 "$SRC/mobascape.desktop" "$APPDIR/mobascape.desktop"
 install -m644 "$SRC/mobascape.desktop" "$APPDIR/usr/share/applications/mobascape.desktop"
 install -m644 "$SRC/mobascape.svg" "$APPDIR/mobascape.svg"

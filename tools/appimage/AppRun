@@ -1,27 +1,31 @@
 #!/usr/bin/env bash
 # MobaScape AppImage launcher.
 #
-# The AppImage does not freeze a build. Each launch it:
-#   1. finds the MobaScape checkout (data/, assets/ and the OSRS cache live
-#      there, never inside the AppImage);
-#   2. fast-forwards it to its upstream branch when the tree is clean;
-#   3. runs an incremental `cargo build --release -p rift-client`;
-#   4. starts the freshly built client from the checkout.
-# If git or cargo fail, it falls back to the last good build in target/, then
-# to the snapshot binary bundled in the AppImage.
+# Default launch is the fast path: show the splash, find the checkout (for
+# data/, assets/ and the OSRS cache), and run the snapshot client bundled in
+# the AppImage immediately. It does not touch git or cargo.
+#
+# Optional modes:
+#   MOBASCAPE_LIVE=1    build/use the checkout binary (no network fetch)
+#   MOBASCAPE_UPDATE=1  fetch upstream and build the checkout first
+#   MOBASCAPE_NO_BUILD=1 with LIVE/UPDATE, skip cargo
+#   MOBASCAPE_NO_SPLASH=1 do not show the startup splash
+#
+# The splash closes when the client writes MOBASCAPE_SPLASH_DONE after its
+# first rendered frame, or when its own watchdog expires.
 #
 # Environment:
 #   MOBASCAPE_REPO=/path      use this checkout
-#   MOBASCAPE_NO_PULL=1       never touch git
-#   MOBASCAPE_NO_BUILD=1      never run cargo; use the newest binary there is
-# With no arguments the client starts with --ui-live (main menu, then hero select);
-# any arguments replace that and pass straight through.
+#   MOBASCAPE_NO_PULL=1       never touch git in UPDATE mode
+# With no arguments the client starts with --ui-live (main menu, then hero
+# select); any arguments replace that and pass straight through.
 
 set -u
 HERE="$(dirname "$(readlink -f "$0")")"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/mobascape"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/mobascape"
 LOG="$STATE_DIR/launcher.log"
+SPLASH_DONE="$STATE_DIR/splash.done"
 mkdir -p "$CONFIG_DIR" "$STATE_DIR"
 # Keep the previous run's log, so relaunching after a crash does not wipe it.
 [ -s "$LOG" ] && mv -f "$LOG" "$LOG.1"
@@ -38,7 +42,29 @@ notify() {
     have notify-send && notify-send -a MobaScape -i applications-games "MobaScape" "$1" 2>/dev/null || true
 }
 
+SPLASH_PID=""
+stop_splash() {
+    if [ -n "${SPLASH_PID:-}" ] && kill -0 "$SPLASH_PID" 2>/dev/null; then
+        kill "$SPLASH_PID" 2>/dev/null || true
+        wait "$SPLASH_PID" 2>/dev/null || true
+    fi
+    SPLASH_PID=""
+}
+
+start_splash() {
+    [ "${MOBASCAPE_NO_SPLASH:-0}" = 1 ] && return
+    [ -x "$HERE/usr/bin/rift-splash" ] || return
+    [ -f "$HERE/splash.png" ] || return
+    rm -f "$SPLASH_DONE"
+    "$HERE/usr/bin/rift-splash" --image "$HERE/splash.png" \
+        --done-file "$SPLASH_DONE" --timeout 150 >>"$LOG" 2>&1 &
+    SPLASH_PID=$!
+    export MOBASCAPE_SPLASH_DONE="$SPLASH_DONE"
+    log "splash: shown immediately"
+}
+
 fail() {
+    stop_splash
     log "error: $1"
     if ! interactive && have zenity; then
         zenity --error --title=MobaScape --width=420 --text="$1\n\nLog: $LOG" 2>/dev/null
@@ -111,41 +137,35 @@ build_client() {
         "${cmd[@]}" 2>&1 | tee -a "$LOG" >&2
         return "${PIPESTATUS[0]}"
     fi
-    if have zenity; then
-        local status_file="$STATE_DIR/build.status"
-        rm -f "$status_file"
-        (
-            "${cmd[@]}" >>"$LOG" 2>&1
-            echo $? >"$status_file"
-        ) &
-        local pid=$!
-        # Only show a window when the build takes noticeable time.
-        sleep 1.5
-        if kill -0 "$pid" 2>/dev/null; then
-            (while kill -0 "$pid" 2>/dev/null; do
-                echo "# $(grep -E 'Compiling|Finished' "$LOG" | tail -1 | sed 's/^ *//')"
-                sleep 0.5
-            done) | zenity --progress --pulsate --auto-close --no-cancel \
-                --title=MobaScape --width=460 --text="Building the latest MobaScape..." 2>/dev/null
-        fi
-        wait "$pid"
-        return "$(cat "$status_file" 2>/dev/null || echo 1)"
-    fi
+    log "building checkout client..."
     "${cmd[@]}" >>"$LOG" 2>&1
 }
 
 REPO="$(find_repo)" || fail "MobaScape checkout not found.\nSet MOBASCAPE_REPO=/path/to/checkout or write the path to $CONFIG_DIR/repo."
+start_splash
+trap 'stop_splash' EXIT INT TERM
 log "checkout: $REPO"
 
-update_checkout
-if ! build_client; then
-    notify "Build failed; starting the last good build. See $LOG"
+if [ "${MOBASCAPE_UPDATE:-0}" = 1 ]; then
+    log "mode: update + build the checkout before launch"
+    update_checkout
+    build_client || notify "Build failed; starting the last good build. See $LOG"
+    BIN="$REPO/target/release/rift-client"
+elif [ "${MOBASCAPE_LIVE:-0}" = 1 ]; then
+    log "mode: live checkout (no network)"
+    build_client || notify "Build failed; starting the last good build. See $LOG"
+    BIN="$REPO/target/release/rift-client"
+else
+    log "mode: bundled snapshot (instant; set MOBASCAPE_LIVE=1 to build the checkout)"
+    BIN="$HERE/usr/bin/rift-client"
+    if [ ! -x "$BIN" ]; then
+        BIN="$REPO/target/release/rift-client"
+    fi
 fi
 
-BIN="$REPO/target/release/rift-client"
 if [ ! -x "$BIN" ]; then
     BIN="$HERE/usr/bin/rift-client"
-    log "no build in the checkout, using the snapshot bundled in the AppImage"
+    log "no checkout build, using the snapshot bundled in the AppImage"
 fi
 [ -x "$BIN" ] || fail "No MobaScape client binary available."
 
@@ -157,16 +177,21 @@ esac
 [ $# -eq 0 ] && set -- --ui-live
 log "running $(git -C "$REPO" log -1 --format='%h %s' 2>/dev/null): $BIN $*"
 cd "$REPO" || fail "cannot enter $REPO"
+
 if interactive; then
-    exec "$BIN" "$@"
+    "$BIN" "$@"
+    status=$?
+else
+    # Launched from a file manager or menu: keep the output in the log and
+    # report a crash instead of vanishing.
+    "$BIN" "$@" >>"$LOG" 2>&1
+    status=$?
 fi
-# Launched from a file manager or menu: there is no terminal, so keep the
-# client's output in the log and report a crash instead of vanishing.
-"$BIN" "$@" >>"$LOG" 2>&1
-status=$?
+stop_splash
+
 if [ "$status" -ne 0 ]; then
     log "client exited with status $status"
-    if have zenity; then
+    if ! interactive && have zenity; then
         tail_text="$(sed 's/\x1b\[[0-9;]*m//g' "$LOG" | grep -v 'Compiling' | tail -12 | sed 's/&/\&amp;/g; s/</\&lt;/g')"
         zenity --error --title=MobaScape --width=640 \
             --text="MobaScape closed with an error (status $status).\n\n<tt>$tail_text</tt>\n\nFull log: $LOG" 2>/dev/null

@@ -1,0 +1,19 @@
+[package]
+name = "rift-splash"
+description = "Fast startup splash window for the MobaScape AppImage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "rift-splash"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+font8x8 = "0.3"
+image.workspace = true
+softbuffer = "0.4"
+winit = "0.30"

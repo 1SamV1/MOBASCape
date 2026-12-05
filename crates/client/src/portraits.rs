@@ -22,6 +22,42 @@ pub fn bake_portrait(
     bake_portrait_at(cache, model_id, attachments, idle_sequence, 0.0)
 }
 
+/// Bake once, then reuse the PNG from `.cache/hero_portraits/`. The cache is
+/// local and gitignored; the version is bumped when the rasteriser changes.
+pub fn load_or_bake_portrait(
+    cache: &Cache,
+    champion_id: &str,
+    model_id: u32,
+    attachments: &[u32],
+    idle_sequence: u32,
+) -> Result<RgbaImage> {
+    const PORTRAIT_CACHE_VERSION: u32 = 1;
+    let safe_id = champion_id
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    let path = std::path::Path::new(".cache/hero_portraits").join(format!(
+        "v{PORTRAIT_CACHE_VERSION}_{safe_id}_{model_id}_{idle_sequence}.png"
+    ));
+    if let Ok(image) = image::open(&path) {
+        return Ok(image.to_rgba8());
+    }
+    let image = bake_portrait(cache, model_id, attachments, idle_sequence)?;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Err(err) = image.save(&path) {
+        tracing::warn!("portrait cache {}: {err}", path.display());
+    }
+    Ok(image)
+}
+
 /// Debug variant that samples the idle animation at an arbitrary time.
 pub fn bake_portrait_at(
     cache: &Cache,

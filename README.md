@@ -98,6 +98,8 @@ designed for fast-paced low-team-count matches.
   scaling, `HudState`, scale by fit, the collapse order, the score strip,
   ability bar, minimap, objectives, team frames, target panel, unit plates,
   inventory, chat, kill feed, announcements, tooltip, shop and death overlay
+- `crates/splash` — tiny softbuffer startup splash bundled in the AppImage,
+  with the original procedural key art in `tools/appimage/splash.png`
 - `crates/client` — native wgpu client: 5x5 Karamja with regional biome
   pockets and a river, animated NPCs, three lanes, towers/inhibitors/nexus,
   minion waves, jungle camps/buffs with aggro and leash, brush/fog of war,
