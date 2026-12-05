@@ -10,9 +10,9 @@
       "midi": "data/music/midi/tribal_arena_select.mid",
       "audio": ".cache/music/audio/tribal_arena_select.wav",
       "source": null,
-      "bpm": 128.0,
+      "bpm": 100.0,
       "key": "E dorian",
-      "duration": 45.35,
+      "duration": 57.95002267573696,
       "tags": [
         "tribal",
         "dorian",
