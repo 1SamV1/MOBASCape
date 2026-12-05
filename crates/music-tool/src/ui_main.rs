@@ -1004,7 +1004,7 @@ impl Studio {
                         }
                     });
                 ui.end_row();
-                ui.label("BPM (0 auto)");
+                ui.label("BPM (0 = 100)");
                 ui.add(
                     egui::DragValue::new(&mut self.compose.bpm)
                         .range(0.0..=260.0)

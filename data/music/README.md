@@ -1,6 +1,7 @@
 # Music data
 
-- `library.json` is the editable song catalogue. Composed MIDI is written to
+- `library.json` is the editable song catalogue. New compositions default to
+  100 BPM unless a prompt or field overrides it. Composed MIDI is written to
   `data/music/midi/`; rendered WAVs live in the gitignored
   `.cache/music/audio/`.
 - `soundfonts.json` names local SoundFont files. The files themselves are

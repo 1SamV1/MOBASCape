@@ -150,6 +150,9 @@ rift-music compose "triumphant radiant victory fanfare, 110 bpm" --assign victor
 rift-music compose "tribal jungle chase at 150 bpm" --seed 42 --json
 ```
 
+New songs default to **100 BPM** unless the prompt or a field names another
+tempo. Existing songs keep their saved BPM.
+
 The prompt parser understands:
 
 - moods: battle/combat, mysterious/dark/spooky, triumphant/victory, sad/defeat,

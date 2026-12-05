@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::song::{self, Note, Section, Song, TimeSignature};
 
+/// Default tempo for new compositions when the prompt/options do not name one.
+pub const DEFAULT_BPM: f64 = 100.0;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ComposeOptions {
     pub prompt: String,
@@ -150,20 +153,6 @@ impl Mood {
             Self::Sad => "Lament",
             Self::Tribal => "Ritual",
             Self::Desert => "Sands",
-        }
-    }
-
-    fn tempo(self) -> f64 {
-        match self {
-            Self::Menu => 96.0,
-            Self::Calm => 84.0,
-            Self::Adventure => 108.0,
-            Self::Battle => 148.0,
-            Self::Mysterious => 76.0,
-            Self::Triumphant => 124.0,
-            Self::Sad => 70.0,
-            Self::Tribal => 104.0,
-            Self::Desert => 92.0,
         }
     }
 
@@ -920,7 +909,7 @@ pub fn compose(options: ComposeOptions) -> Composed {
     let bpm = options
         .bpm
         .or_else(|| parse_prompt_tempo(&prompt))
-        .unwrap_or_else(|| mood.tempo())
+        .unwrap_or(DEFAULT_BPM)
         .clamp(20.0, 260.0);
     let bars = options
         .bars
@@ -1217,6 +1206,24 @@ mod tests {
         assert!((a.song.bpm - 140.0).abs() < 0.01);
         assert!(a.song.notes.len() > 80, "{} notes", a.song.notes.len());
         assert!(a.song.bars() >= 15.9);
+    }
+
+    #[test]
+    fn new_songs_default_to_one_hundred_bpm() {
+        for prompt in [
+            "calm forest menu",
+            "battle boss fight",
+            "mysterious crypt",
+            "tribal jungle ritual",
+            "triumphant victory",
+        ] {
+            let composed = compose(options(prompt));
+            assert!(
+                (composed.song.bpm - DEFAULT_BPM).abs() < 0.01,
+                "{prompt}: {}",
+                composed.song.bpm
+            );
+        }
     }
 
     #[test]
