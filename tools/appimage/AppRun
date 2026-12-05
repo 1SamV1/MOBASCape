@@ -19,6 +19,7 @@
 #   MOBASCAPE_NO_PULL=1       never touch git in UPDATE mode
 # With no arguments the client starts with --ui-live (main menu, then hero
 # select); any arguments replace that and pass straight through.
+# `--music` (or MOBASCAPE_MUSIC=1) opens the Rift Music Studio instead.
 
 set -u
 HERE="$(dirname "$(readlink -f "$0")")"
@@ -142,6 +143,16 @@ build_client() {
 }
 
 REPO="$(find_repo)" || fail "MobaScape checkout not found.\nSet MOBASCAPE_REPO=/path/to/checkout or write the path to $CONFIG_DIR/repo."
+
+if [ "${1:-}" = "--music" ] || [ "${MOBASCAPE_MUSIC:-0}" = 1 ]; then
+    [ "${1:-}" = "--music" ] && shift
+    UI="$HERE/usr/bin/rift-music-ui"
+    [ -x "$UI" ] || fail "The music studio is missing from this AppImage. Rebuild it with tools/appimage/build.sh."
+    cd "$REPO" || fail "cannot enter $REPO"
+    log "music studio: $UI $*"
+    exec "$UI" --root "$REPO" --cache "$REPO/.cache/osrs-235/cache" "$@"
+fi
+
 start_splash
 trap 'stop_splash' EXIT INT TERM
 log "checkout: $REPO"

@@ -6,7 +6,8 @@ change normal play: they are CLI flags or function keys.
 ## AppImage launcher (`tools/appimage`)
 
 `tools/appimage/build.sh` writes `dist/MobaScape-x86_64.AppImage`
-(`--install` also copies it to `~/Applications` and adds a menu entry).
+(`--install` also copies it to `~/Applications` and adds game and music-studio
+menu entries). Use `dist/MobaScape-x86_64.AppImage --music` for the editor.
 The AppImage is splash-first and fast by default. Every launch it:
 
 1. shows the original **Rift is starting** 3D splash immediately;

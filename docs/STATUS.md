@@ -22,6 +22,11 @@ Last updated: splash-first AppImage and Tribal Arena, 2026-12-05.
   local OSRS bank and assigned to `select`. The MIDI and library entry are
   committed; the WAV stays under `.cache`. If the WAV is missing, the client
   falls back to the slot's cache track (`Scape Main`).
+- **Music Studio UI** (`rift-music-ui`) is in the AppImage: run
+  `dist/MobaScape-x86_64.AppImage --music` or use the MobaScape Music Studio
+  desktop entry. It has the song library, prompt composer, piano-roll note
+  editing, save/undo/transpose/quantize, render and audition, cache import and
+  OST assignment.
 - **MCP** is configured in the local OpenCode config as `rift-music` with the
   release binary and repository root; no music assets are committed.
 - Checked: `cargo test --workspace`, `cargo clippy --workspace --all-targets

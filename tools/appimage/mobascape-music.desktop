@@ -1,0 +1,10 @@
+#!/usr/bin/env xdg-open
+[Desktop Entry]
+Type=Application
+Name=MobaScape Music Studio
+Comment=Compose, audition and fine-tune MobaScape music
+Exec=AppRun --music
+Icon=mobascape
+Terminal=false
+Categories=AudioVideo;Audio;Development;
+StartupWMClass=rift-music-ui

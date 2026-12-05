@@ -2,7 +2,7 @@
 [Desktop Entry]
 Type=Application
 Name=MobaScape
-Comment=MOBA built on the OSRS cache (builds the latest checkout on launch)
+Comment=5v5 MOBA built on the OSRS cache
 Exec=AppRun %U
 Icon=mobascape
 Terminal=false
