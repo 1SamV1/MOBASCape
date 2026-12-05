@@ -83,6 +83,11 @@ dark OSRS-styled studio with:
 - drag-and-drop MIDI/WAV/OGG/MP3 import.
 
 `--screenshot <png>` is a development flag that captures the studio and exits.
+Rendering runs on a worker thread, so the piano roll stays responsive. If the
+rendered WAV is already newer than the MIDI for the selected bank, **Render +
+Play** reuses it immediately instead of rendering again. The status bar shows
+render time, playback and whether an audio device is available.
+
 The UI uses the same library, MIDI and rendering paths as the CLI and MCP
 server, so edits are immediately available to the game and the MCP tools.
 

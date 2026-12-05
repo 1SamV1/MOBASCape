@@ -9,6 +9,8 @@
 
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -25,7 +27,7 @@ use rodio::{Decoder, Sink};
 #[path = "engine.rs"]
 mod engine;
 
-use engine::{CacheTrackInfo, Engine, SongPatch};
+use engine::{CacheTrackInfo, Engine, RenderResult, SongPatch};
 
 const GOLD: Color32 = Color32::from_rgb(220, 184, 98);
 const MINT: Color32 = Color32::from_rgb(126, 224, 158);
@@ -44,6 +46,9 @@ struct Cli {
     /// Dev: capture the studio to a PNG and exit.
     #[arg(long)]
     screenshot: Option<PathBuf>,
+    /// Dev: render this library id and start playback once the studio opens.
+    #[arg(long, hide = true)]
+    render_play: Option<String>,
 }
 
 fn main() -> Result<()> {
@@ -60,10 +65,13 @@ fn main() -> Result<()> {
         "Rift Music Studio",
         options,
         Box::new(move |cc| {
-            Ok(
-                Box::new(Studio::new(cc, cli.root, cli.cache, cli.screenshot))
-                    as Box<dyn eframe::App>,
-            )
+            Ok(Box::new(Studio::new(
+                cc,
+                cli.root,
+                cli.cache,
+                cli.screenshot,
+                cli.render_play,
+            )) as Box<dyn eframe::App>)
         }),
     )
     .map_err(|err| anyhow::anyhow!("{err}"))
@@ -93,6 +101,13 @@ impl Player {
 
     fn play(&mut self, path: &Path) -> Result<()> {
         self.stop();
+        if self.output.is_none() {
+            // The device may not have been ready when the studio opened.
+            match rodio::OutputStream::try_default() {
+                Ok(output) => self.output = Some(output),
+                Err(err) => anyhow::bail!("no audio output device: {err}"),
+            }
+        }
         let Some((_, handle)) = &self.output else {
             anyhow::bail!("no audio output device");
         };
@@ -104,7 +119,16 @@ impl Player {
         sink.set_volume(self.volume);
         sink.append(source);
         self.sink = Some(sink);
+        eprintln!(
+            "music ui: playing {} ({:.1} MB)",
+            path.display(),
+            std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) as f64 / 1_048_576.0
+        );
         Ok(())
+    }
+
+    fn available(&self) -> bool {
+        self.output.is_some()
     }
 
     fn stop(&mut self) {
@@ -210,6 +234,10 @@ struct Studio {
     screenshot: Option<PathBuf>,
     screenshot_requested: bool,
     frames: u32,
+    render_rx: Option<Receiver<Result<RenderResult>>>,
+    render_started: Option<Instant>,
+    play_after_render: bool,
+    auto_render_play: Option<String>,
 }
 
 impl Studio {
@@ -218,6 +246,7 @@ impl Studio {
         root: PathBuf,
         cache: PathBuf,
         screenshot: Option<PathBuf>,
+        render_play: Option<String>,
     ) -> Self {
         let engine = Engine::open(&root, &cache).unwrap_or_else(|err| {
             eprintln!("music ui: cannot open engine: {err:#}");
@@ -263,6 +292,10 @@ impl Studio {
             screenshot,
             screenshot_requested: false,
             frames: 0,
+            render_rx: None,
+            render_started: None,
+            play_after_render: false,
+            auto_render_play: render_play,
         };
         studio.compose.bank = studio.bank.clone();
         studio.refresh_library();
@@ -448,21 +481,120 @@ impl Studio {
     }
 
     fn render(&mut self) {
+        self.start_render(false);
+    }
+
+    /// True when the WAV on disk is at least as new as the MIDI and was made
+    /// with the currently selected bank.
+    fn audio_current(&self) -> bool {
+        if self.dirty {
+            return false;
+        }
+        let Some(entry) = self.selected_entry() else {
+            return false;
+        };
+        if self.bank != entry.bank {
+            return false;
+        }
+        let (Some(midi), Some(audio)) = (
+            entry.midi_path(&self.engine.root),
+            entry.audio_path(&self.engine.root),
+        ) else {
+            return false;
+        };
+        let modified = |path: &Path| {
+            std::fs::metadata(path)
+                .and_then(|metadata| metadata.modified())
+                .ok()
+        };
+        match (modified(&midi), modified(&audio)) {
+            (Some(midi), Some(audio)) => audio >= midi,
+            _ => false,
+        }
+    }
+
+    fn start_render(&mut self, play_after: bool) {
+        if self.render_rx.is_some() {
+            self.info("A render is already running...");
+            return;
+        }
         let Some(id) = self.selected.clone() else {
             return;
         };
-        if !self.save_all() {
+        if self.dirty && !self.save_all() {
             return;
         }
-        match self.engine.render_song(&id, Some(&self.bank)) {
+        let root = self.engine.root.clone();
+        let cache = self.engine.cache_path.clone();
+        let bank = self.bank.clone();
+        let thread_id = id.clone();
+        let thread_bank = bank.clone();
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = (|| -> Result<RenderResult> {
+                let mut engine = Engine::open(&root, &cache)?;
+                engine.render_song(&thread_id, Some(&thread_bank))
+            })();
+            let _ = sender.send(result);
+        });
+        self.render_rx = Some(receiver);
+        self.render_started = Some(Instant::now());
+        self.play_after_render = play_after;
+        self.error = None;
+        self.status = format!("Rendering {id} ...");
+        eprintln!("music ui: render start {id} ({bank})");
+    }
+
+    fn poll_render(&mut self) {
+        let Some(receiver) = self.render_rx.take() else {
+            return;
+        };
+        match receiver.try_recv() {
             Ok(result) => {
-                self.refresh_library();
-                self.info(format!(
-                    "Rendered {} with {} ({:.1}s)",
-                    result.entry.title, result.entry.bank, result.stats.duration_seconds
-                ));
+                let elapsed = self
+                    .render_started
+                    .take()
+                    .map(|start| start.elapsed().as_secs_f32())
+                    .unwrap_or(0.0);
+                match result {
+                    Ok(result) => {
+                        if let Err(err) = self.engine.reload() {
+                            self.play_after_render = false;
+                            self.fail(format!("render finished, but reload failed: {err:#}"));
+                            return;
+                        }
+                        self.refresh_library();
+                        self.bank = result.entry.bank.clone();
+                        self.info(format!(
+                            "Rendered {} with {} in {:.1}s ({:.1}s audio)",
+                            result.entry.title,
+                            result.entry.bank,
+                            elapsed,
+                            result.stats.duration_seconds
+                        ));
+                        eprintln!(
+                            "music ui: render done {} in {:.2}s",
+                            result.entry.id, elapsed
+                        );
+                        if self.play_after_render {
+                            self.play_after_render = false;
+                            self.play_rendered();
+                        }
+                    }
+                    Err(err) => {
+                        self.play_after_render = false;
+                        self.fail(format!("{err:#}"));
+                    }
+                }
             }
-            Err(err) => self.fail(format!("{err:#}")),
+            Err(TryRecvError::Empty) => {
+                self.render_rx = Some(receiver);
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.render_started = None;
+                self.play_after_render = false;
+                self.fail("render worker stopped unexpectedly");
+            }
         }
     }
 
@@ -488,10 +620,11 @@ impl Studio {
     }
 
     fn render_and_play(&mut self) {
-        self.render();
-        if self.error.is_none() {
+        if !self.dirty && self.audio_current() {
             self.play_rendered();
+            return;
         }
+        self.start_render(true);
     }
 
     fn transpose(&mut self, semitones: i32) {
@@ -1061,10 +1194,17 @@ impl Studio {
                     if ui.button("Undo").clicked() {
                         self.undo();
                     }
-                    if ui.button("Render").clicked() {
+                    let render_ready = self.render_rx.is_none();
+                    if ui
+                        .add_enabled(render_ready, egui::Button::new("Render"))
+                        .clicked()
+                    {
                         self.render();
                     }
-                    if ui.button("Render + Play").clicked() {
+                    if ui
+                        .add_enabled(render_ready, egui::Button::new("Render + Play"))
+                        .clicked()
+                    {
                         self.render_and_play();
                     }
                     if ui.button(if self.player.playing() { "Stop" } else { "Play" }).clicked() {
@@ -1356,6 +1496,11 @@ impl Studio {
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.frames += 1;
+        self.poll_render();
+        if let Some(id) = self.auto_render_play.take() {
+            self.select_song(&id);
+            self.render_and_play();
+        }
         if let Some(path) = self.screenshot.clone() {
             let mut captured = None;
             ctx.input(|input| {
@@ -1407,7 +1552,17 @@ impl eframe::App for Studio {
                         self.player.set_volume(volume);
                     }
                     ui.separator();
-                    if let Some(error) = &self.error {
+                    if let Some(start) = self.render_started {
+                        ui.spinner();
+                        ui.label(
+                            RichText::new(format!(
+                                "Rendering... {:.1}s",
+                                start.elapsed().as_secs_f32()
+                            ))
+                            .size(11.0)
+                            .color(GOLD),
+                        );
+                    } else if let Some(error) = &self.error {
                         ui.label(
                             RichText::new(error)
                                 .size(11.0)
@@ -1416,6 +1571,17 @@ impl eframe::App for Studio {
                     } else {
                         ui.label(RichText::new(&self.status).size(11.0).color(MINT));
                     }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(if self.player.available() {
+                                "audio ready"
+                            } else {
+                                "audio off"
+                            })
+                            .size(10.0)
+                            .color(if self.player.available() { MINT } else { MUTED }),
+                        );
+                    });
                 });
             });
         self.editor_panel(ctx);
