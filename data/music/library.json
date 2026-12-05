@@ -2,6 +2,65 @@
   "version": 1,
   "songs": [
     {
+      "id": "key_signature_primary_key",
+      "title": "Project 1",
+      "category": "osrs",
+      "bank": "osrs",
+      "kind": "midi",
+      "midi": "data/music/midi/key_signature_primary_key.mid",
+      "audio": ".cache/music/audio/key_signature_primary_key.wav",
+      "source": null,
+      "bpm": 100.0,
+      "key": "D major",
+      "duration": 120.35002267573697,
+      "tags": [
+        "adventure",
+        "major",
+        "osrs",
+        "loop",
+        "harpsichord",
+        "flute",
+        "oboe",
+        "strings"
+      ],
+      "prompt": "Key Signature\n\n\u2022 Primary Key. D Major (2 sharps: F\u266f, C\u266f)\n\u2022 Parallel Mode. Frequently borrows from D Minor / D Dorian (using B\u266d and G minor harmonies)\n\nChord Progression Breakdown\n\n\u2022 Intro & Turnaround (8 bars). Sets up the bouncy harpsichord and acoustic guitar rhythm.\n\t\u2022 Chords. D \u2013 Gm/D \u2013 D \u2013 Gm/D (repeats over a D pedal bass)\n\t\u2022 Roman Numerals. I \u2013 iv \u2013 I \u2013 iv (using a borrowed minor four chord)\n\u2022 Main Flute Melody / A-Section (16 bars). The iconic flute/piccolo theme plays over an alternating major-to-minor cadence.\n\t\u2022 First Half. D \u2013 Gm \u2013 D \u2013 Em \u2013 A7 (I \u2013 iv \u2013 I \u2013 ii \u2013 V7)\n\t\u2022 Second Half. D \u2013 Gm \u2013 D \u2013 A \u2013 D (I \u2013 iv \u2013 I \u2013 V \u2013 I)\n\u2022 Bridge / B-Section (16 bars). Shifts slightly darker with the oboe and strings taking over before resolving back to the main theme.\n\t\u2022 Chords. Bm \u2013 Em \u2013 A \u2013 D | Gm \u2013 D \u2013 E7 \u2013 A7\n\t\u2022 Roman Numerals. vi \u2013 ii \u2013 V \u2013 I | iv \u2013 I \u2013 V7/V \u2013 V7\n\u2022 Outro (8 bars). Returns to the D \u2013 Gm/D pedal vamp to loop seamlessly back into the intro.\n,Looping",
+      "seed": 16736507959399220695,
+      "loops": true,
+      "sections": [
+        {
+          "name": "intro",
+          "start": 0.0,
+          "end": 32.0,
+          "intensity": 0.45
+        },
+        {
+          "name": "A flute",
+          "start": 32.0,
+          "end": 96.0,
+          "intensity": 0.72
+        },
+        {
+          "name": "B oboe",
+          "start": 96.0,
+          "end": 160.0,
+          "intensity": 0.86
+        },
+        {
+          "name": "outro",
+          "start": 160.0,
+          "end": 192.0,
+          "intensity": 0.52
+        },
+        {
+          "name": "tag",
+          "start": 192.0,
+          "end": 200.0,
+          "intensity": 0.6
+        }
+      ],
+      "created": 1796466309
+    },
+    {
       "id": "tribal_arena_select",
       "title": "Tribal Arena",
       "category": "osrs",
