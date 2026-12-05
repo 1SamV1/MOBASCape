@@ -35,7 +35,7 @@ the client owns a predicted local `sim` and a renderer.
 | `crates/server` (planned) | Match instances, lobby, room codes, persistence |
 | `crates/ui` (planned) | egui HUD, shop, scoreboard, minimap, lobby |
 | `crates/music` | Song/MIDI model, deterministic composer, SF2 rendering, library, OST slot edits |
-| `crates/music-tool` | `rift-music` CLI and MCP stdio server for composition, banks, cache OST and live assignment |
+| `crates/music-tool` | `rift-music` CLI, MCP stdio server and native music-studio UI |
 | `crates/splash` | GPU-free softbuffer splash shown while the AppImage client loads |
 | `crates/editor` (planned) | Map editor, procedural generation, asset library |
 | `crates/bots` (planned) | Dev-only slot fillers and headless soak tests |

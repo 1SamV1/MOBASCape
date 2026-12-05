@@ -10,6 +10,10 @@ rust-version.workspace = true
 name = "rift-music"
 path = "src/main.rs"
 
+[[bin]]
+name = "rift-music-ui"
+path = "src/ui_main.rs"
+
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
@@ -19,3 +23,6 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 rift-cache = { path = "../cache" }
 rift-music = { path = "../music" }
+eframe = { version = "0.32", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+rodio = { workspace = true }
+image.workspace = true

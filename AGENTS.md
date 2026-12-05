@@ -58,7 +58,7 @@ crates/server/   (planned) match instances, lobby, auth-lite
 crates/render/   (planned) shared OSRS-style renderer
 crates/ui/       (planned) HUD, shop, scoreboard, lobby, minimap
 crates/music/    song/MIDI model, composer, SF2 render, library, OST edits
-crates/music-tool/ rift-music CLI + music MCP server
+crates/music-tool/ rift-music CLI, music MCP server and studio UI
 crates/editor/   (planned) map editor + procedural generator
 crates/bots/     (planned) dev slot fillers and headless soak tests
 crates/mcp/      (planned) dev MCP server

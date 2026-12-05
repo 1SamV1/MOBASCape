@@ -55,6 +55,30 @@ target/release/rift-music serve
 Run from the repository root, or pass `--root /path/to/MobaScape` and
 `--cache /path/to/cache`.
 
+### Music Studio UI
+
+The AppImage includes a native editor. Launch it with:
+
+```sh
+dist/MobaScape-x86_64.AppImage --music
+```
+
+or use the installed **MobaScape Music Studio** desktop entry. It opens a
+dark OSRS-styled studio with:
+
+- the song library and live filter;
+- prompt composer with bank, key, BPM, bars, seed and loop controls;
+- a piano roll: click empty space to add a note, drag to move it, right-click
+  to erase, hover for key/velocity, and inspect start/length/velocity/program
+  in the right panel;
+- save, undo, transpose, quantize, render, render-and-play, and OST assignment;
+- cache track browsing/import and SoundFont status;
+- drag-and-drop MIDI/WAV/OGG/MP3 import.
+
+`--screenshot <png>` is a development flag that captures the studio and exits.
+The UI uses the same library, MIDI and rendering paths as the CLI and MCP
+server, so edits are immediately available to the game and the MCP tools.
+
 ## 4. SoundFont setup
 
 The tool expects these local files by default:
