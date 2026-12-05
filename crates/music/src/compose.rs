@@ -2808,6 +2808,53 @@ Section B: Chorus (4 bars). Chords: bVI – bVII – i.";
     }
 
     #[test]
+    fn described_harmony_uses_modal_mixture_and_climax_resolution() {
+        let text = "Modal Test is a piece in G dorian at 110 bpm.
+Section A: Opening Cadenza (4 bars). Harp and celesta over Gm9 to Cmaj7/G, borrowing Ebmaj7.
+Section B: Primary Theme (8 bars). Piano, ocarina and slow strings.
+Section C: Rhythmic Bridge (4 bars). Celesta and choir.
+Section D: Dark Climax (4 bars). French horns, timpani and choir.
+Section E: Reprise (4 bars). Piano and guitar.";
+        let description = crate::description::analyze(text);
+        let theme = description
+            .sections
+            .iter()
+            .find(|section| section.kind == SectionKind::Theme)
+            .unwrap();
+        assert_eq!(
+            choose_progression(theme, &description, "G dorian", "dorian")
+                .iter()
+                .map(Chord::display)
+                .collect::<Vec<_>>(),
+            vec!["Gm9", "Cmaj7/G", "Gm9", "Ebmaj7"]
+        );
+        let bridge = description
+            .sections
+            .iter()
+            .find(|section| section.kind == SectionKind::Bridge)
+            .unwrap();
+        assert_eq!(
+            choose_progression(bridge, &description, "G dorian", "dorian")
+                .iter()
+                .map(Chord::display)
+                .collect::<Vec<_>>(),
+            vec!["Cmaj7/G", "Ebmaj7", "Gm9", "Cmaj7/G"]
+        );
+        let climax = description
+            .sections
+            .iter()
+            .find(|section| section.kind == SectionKind::Climax)
+            .unwrap();
+        assert_eq!(
+            choose_progression(climax, &description, "G dorian", "dorian")
+                .iter()
+                .map(Chord::display)
+                .collect::<Vec<_>>(),
+            vec!["Gm", "Eb", "Cm", "D7"]
+        );
+    }
+
+    #[test]
     fn long_form_arrangement_is_deterministic() {
         let prompt = "Ashen Choir is a 16-bar theme in D minor at 90 bpm.
 Section A: Verse (8 bars). Chords: i – iv – V7 – i. Piano, strings, choir and bass.
