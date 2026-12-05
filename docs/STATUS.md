@@ -1,6 +1,30 @@
 # Status
 
-Last updated: river power runes, 2026-12-02.
+Last updated: music engine and live OST, 2026-12-05.
+
+## 2026-12-05 — Music engine, SF2 rendering and live OST
+
+- **New crates `rift-music` + `rift-music-tool`.** A deterministic
+  prompt-to-MIDI composer writes pads, bass, arpeggios, melodies and
+  percussion in OSRS-style sections. Song MIDI is editable note-by-note;
+  `data/music/library.json` is the catalogue.
+- **SoundFont categories.** `data/music/soundfonts.json` names local `osrs`,
+  `rs3/pre-RS3` and optional `gm` banks under `.cache/soundfonts/`. Rendering
+  is pure Rust (`rustysynth`), 44.1 kHz stereo WAV. WAV/OGG/MP3 RS3 tracks
+  can be imported as finished songs. No soundbank or rendered audio is
+  committed.
+- **MCP + CLI.** `rift-music serve` speaks MCP over stdio: compose, inspect,
+  edit notes, transpose/quantize, render, browse/edit the OST, list cache
+  music (indices 6/11), export cache MIDI for remixes, and classify/render
+  cache synth effects (index 4). `rift-music` mirrors the same tools.
+- **Live loading.** A `file` field in any `data/music.json` slot points at a
+  rendered WAV. The client polls the slot book every 0.5 s and crossfades when
+  the slot or WAV mtime changes; cache-MIDI playback is unchanged.
+- Checked: `cargo test --workspace` passed; `cargo clippy --workspace
+  --all-targets -- -D warnings` clean. Rendered a 16-bar battle draft and an
+  8-bar loop with a local GM bank, then ran the client with a custom match WAV:
+  it logged `music: now playing Hotload Test`, and replacing the WAV in place
+  re-triggered the same line 7 s later (live crossfade without restart).
 
 ## 2026-12-02 — River power runes
 

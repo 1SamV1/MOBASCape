@@ -536,6 +536,40 @@ pub struct TrackPick {
     /// Linear gain for this track. Zero uses [`DEFAULT_MUSIC_VOLUME`].
     #[serde(default)]
     pub gain: f32,
+    /// A rendered WAV from the music engine. When set, the cache track is
+    /// ignored and the file is streamed instead.
+    #[serde(default)]
+    pub file: Option<String>,
+}
+
+/// Identity of the playing bed. File tracks also carry their mtime so the
+/// client can hot-reload an edited render without a restart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrackKey {
+    Cache(u32, u32),
+    File(String),
+}
+
+impl TrackKey {
+    pub fn file(&self) -> Option<&str> {
+        match self {
+            Self::File(path) => Some(path),
+            Self::Cache(_, _) => None,
+        }
+    }
+}
+
+impl TrackPick {
+    pub fn key(&self) -> TrackKey {
+        match &self.file {
+            Some(file) => TrackKey::File(file.clone()),
+            None => TrackKey::Cache(self.index, self.track),
+        }
+    }
+
+    pub fn is_file(&self) -> bool {
+        self.file.is_some()
+    }
 }
 
 fn music_index() -> u32 {
@@ -579,6 +613,7 @@ fn default_menu() -> TrackPick {
         track: 0,
         name: "Born to Do This".into(),
         gain: 0.0,
+        file: None,
     }
 }
 
@@ -588,6 +623,7 @@ fn default_select() -> TrackPick {
         track: 16,
         name: "Scape Main".into(),
         gain: 0.0,
+        file: None,
     }
 }
 
@@ -597,6 +633,7 @@ fn default_match() -> TrackPick {
         track: 362,
         name: "Karamja Jam".into(),
         gain: 0.0,
+        file: None,
     }
 }
 
@@ -606,6 +643,7 @@ fn default_combat() -> TrackPick {
         track: 24,
         name: "Attack 1".into(),
         gain: 0.0,
+        file: None,
     }
 }
 
@@ -615,6 +653,7 @@ fn default_victory() -> TrackPick {
         track: 528,
         name: "Victory is Mine".into(),
         gain: 0.0,
+        file: None,
     }
 }
 
@@ -624,6 +663,7 @@ fn default_defeat() -> TrackPick {
         track: 331,
         name: "Scape Sad".into(),
         gain: 0.0,
+        file: None,
     }
 }
 
@@ -642,6 +682,7 @@ fn default_jingles() -> BTreeMap<String, TrackPick> {
                 track,
                 name: label.into(),
                 gain: 0.0,
+                file: None,
             },
         );
     }
@@ -678,6 +719,13 @@ impl MusicConfig {
         }
     }
 
+    /// The file's modification time, used to hot-reload OST assignments.
+    pub fn modified() -> Option<std::time::SystemTime> {
+        std::fs::metadata("data/music.json")
+            .and_then(|meta| meta.modified())
+            .ok()
+    }
+
     pub fn pick(&self, mood: MusicMood) -> &TrackPick {
         match mood {
             MusicMood::Menu => &self.menu,
@@ -689,12 +737,16 @@ impl MusicConfig {
     }
 
     pub fn jingle(&self, name: &str) -> Option<&TrackPick> {
-        self.jingles.get(name).filter(|pick| pick.track > 0)
+        self.jingles
+            .get(name)
+            .filter(|pick| pick.track > 0 || pick.is_file())
     }
 
     /// Bed override for a biome id; falls back to the match track.
     pub fn biome(&self, key: &str) -> Option<&TrackPick> {
-        self.biomes.get(key).filter(|pick| pick.track > 0)
+        self.biomes
+            .get(key)
+            .filter(|pick| pick.track > 0 || pick.is_file())
     }
 
     /// Jingle name for a champion's hero-select identity sting.
@@ -776,6 +828,22 @@ mod tests {
     fn bad_midi_is_an_error_not_a_panic() {
         assert!(Song::parse(b"").is_err());
         assert!(Song::parse(b"not midi").is_err());
+    }
+
+    #[test]
+    fn a_file_pick_becomes_a_file_track() {
+        let config: MusicConfig = serde_json::from_str(
+            r#"{
+                "menu": { "name": "Custom", "file": ".cache/music/audio/menu.wav" }
+            }"#,
+        )
+        .unwrap();
+        assert!(config.menu.is_file());
+        assert_eq!(
+            config.menu.key(),
+            TrackKey::File(".cache/music/audio/menu.wav".into())
+        );
+        assert!(config.jingle("missing").is_none());
     }
 
     #[test]

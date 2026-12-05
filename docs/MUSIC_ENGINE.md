@@ -1,0 +1,328 @@
+# Music engine
+
+`rift-music` is the separate music engine for MobaScape. It composes original
+MIDI, renders it through an OSRS, pre-RS3/RS3 or General MIDI SoundFont, keeps a
+song library, browses the cache OST, and hot-loads finished songs into the
+running client.
+
+It is a development tool and an MCP server. It is not part of the simulation,
+and it never adds gameplay logic to the client.
+
+## 1. Legal boundary
+
+The repository ships **code and metadata only**.
+
+- SoundFonts are Jagex-derived or third-party material. They live under
+  `.cache/soundfonts/` and are gitignored.
+- Rendered WAVs live under `.cache/music/` and are gitignored.
+- MIDI composed by the engine is original work and is safe to keep under
+  `data/music/midi/` when you want to share or version a song.
+- Cache tracks are read from `.cache/osrs-235/cache` at runtime. Exporting one
+  is for local remixing only; do not commit the export.
+
+The engine never downloads a bank silently. `soundfont fetch` is an explicit
+command with a URL you choose.
+
+## 2. Layout
+
+```
+crates/music/                  MIDI model, composer, SF2 render, library, OST
+crates/music-tool/             rift-music CLI + MCP stdio server
+data/music/library.json        song catalogue (original metadata)
+data/music/soundfonts.json     local bank names and paths
+data/music/midi/<id>.mid       composed or imported editable MIDI
+.cache/music/audio/<id>.wav    rendered/prepared playable track
+.cache/music/cache/<i>_<t>.mid cache-track exports
+.cache/music/sfx/<id>.wav      rendered cache synth effects
+.cache/soundfonts/*.sf2        user-supplied SoundFonts
+```
+
+## 3. Build and run
+
+```sh
+cargo build -p rift-music-tool --release
+
+# Human CLI
+target/release/rift-music soundfonts list
+target/release/rift-music compose "petrified jungle battle in D minor, 32 bars" --assign match
+target/release/rift-music library
+target/release/rift-music ost status
+
+# MCP server (stdio)
+target/release/rift-music serve
+```
+
+Run from the repository root, or pass `--root /path/to/MobaScape` and
+`--cache /path/to/cache`.
+
+## 4. SoundFont setup
+
+The tool expects these local files by default:
+
+| Bank id | Category | Path |
+|---|---|---|
+| `osrs` | OSRS | `.cache/soundfonts/osrs.sf2` |
+| `rs3` | RS3 / pre-RS3 | `.cache/soundfonts/rs3.sf2` |
+| `gm` | fallback | `.cache/soundfonts/gm.sf2` |
+
+Use `data/music/soundfonts.json` to add more banks or change paths. The
+SoundFont must be General MIDI compatible: the composer writes GM program
+numbers (0–127, drums on channel 9).
+
+```sh
+# See what is installed and whether it loads
+rift-music soundfonts list
+
+# Inspect/classify presets: GM family + OSRS timbre
+rift-music soundfonts presets osrs --query strings --limit 20
+
+# Explicit download of a direct SF2 URL into the configured path
+rift-music soundfonts fetch osrs --url https://example.invalid/osrs.sf2
+
+# Local file also works
+rift-music soundfonts fetch rs3 /path/to/pre-rs3.sf2 --force
+```
+
+Community OSRS and pre-RS3 soundbanks exist on Rune-Server, Musical Artifacts
+and archive projects. They are not redistributable with this repository; put
+them in `.cache/soundfonts/` yourself. Starting points (verify the licence and
+use them only locally):
+
+- OSRS GM soundfont archive: <https://www.musical-artifacts.com/artifacts/6871>
+- OSRS soundbank thread: <https://rune-server.org/threads/204-soundbank-data-sf2-format.702247/>
+- Pre-RS3 soundfont thread: <https://rune-server.org/threads/772-pre-rs3-soundfont-release.659967/>
+- RS3 music archive (finished audio): <https://archive.org/details/runescape-music>
+
+Do not use `soundfont fetch` with a link you do not have permission to use.
+
+If no bank is installed, composing still saves the MIDI. Rendering returns a
+clear error telling you where the bank belongs. `compose_song` reports the entry
+with `rendered: false` and a `render_error` instead of failing the whole draft.
+
+### RS3 finished audio
+
+RS3 music is mostly recorded audio rather than MIDI. Use:
+
+```sh
+rift-music import-audio /path/to/track.ogg --bank rs3 --title "City of Senntisten"
+```
+
+WAV, OGG and MP3 are decoded through `rodio`, converted to stereo 16-bit WAV
+under `.cache/music/audio/`, trimmed, and catalogued. That finished track can
+then be assigned to an OST slot exactly like a rendered composition.
+
+## 5. Compose from a prompt
+
+```sh
+rift-music compose "mysterious crypt in A minor, 24 bars, loop" --bank osrs
+rift-music compose "triumphant radiant victory fanfare, 110 bpm" --assign victory
+rift-music compose "tribal jungle chase at 150 bpm" --seed 42 --json
+```
+
+The prompt parser understands:
+
+- moods: battle/combat, mysterious/dark/spooky, triumphant/victory, sad/defeat,
+  tribal/jungle, desert, menu/login, calm/forest, adventure (default);
+- keys: `D minor`, `F# major`, `A dorian`, `E phrygian`, and the other modes;
+- tempo: `140 bpm` or `at 140`;
+- length: `16 bars`;
+- `loop` / `looping`;
+- `no drums` / `without percussion`;
+- `rs3` selects the rs3 bank hint;
+- `called <title>` / `titled <title>`.
+
+Everything is deterministic. The same prompt and seed produce the same MIDI.
+Change the seed for a variation.
+
+Arrangement: intro, verse, chorus, climax and outro (or an intro/loop pair for
+looping beds). The generator writes:
+
+- pad chords on channel 3 (GM strings/pad);
+- bass on channel 2;
+- arpeggio on channel 4;
+- lead melody on channel 0 (with an octave double in the chorus);
+- optional sparkle on channel 5;
+- percussion on channel 9, bank 128, when accepted.
+
+Sections carry `start`/`end` beats and an intensity value. The story returned
+by the tool lists the key, tempo, sections and palette.
+
+## 6. Fine tuning
+
+`data/music/midi/<id>.mid` is the source of truth. Edit it with the MCP tools or
+the CLI; re-render when the notes are right.
+
+Note times are **quarter-note beats**, not seconds:
+
+```json
+{
+  "start": 4.0,
+  "duration": 0.5,
+  "key": 62,
+  "velocity": 96,
+  "channel": 0,
+  "program": 24,
+  "bank": 0,
+  "percussion": false
+}
+```
+
+Useful programs for the OSRS palette:
+
+| Role | GM program |
+|---|---|
+| piano / keys | 0 |
+| music box / bells | 10, 14 |
+| marimba / xylophone | 12, 13 |
+| nylon guitar / pluck | 24, 25 |
+| harp | 46 |
+| strings / pad | 48, 49, 89 |
+| choir | 52 |
+| brass / fanfare | 56, 61, 62 |
+| flute / pipe | 73, 74, 75 |
+| sitar / ethnic pluck | 104 |
+
+MCP/CLI edits:
+
+- `song_get` / `show` — full notes, tempo, sections and analysis;
+- `song_set_notes` — add notes, or `replace: true` to rewrite the part;
+- `song_patch` / `patch` — title, BPM, key, tags, loop flag;
+- `song_transpose` / `transpose`;
+- `song_quantize` / `quantize`;
+- `render_song` / `render` — re-render after edits.
+
+`render_song` uses 44.1 kHz stereo, enables the SF2 reverb/chorus, and normalizes
+the peak to about -1.7 dBFS. The returned stats include duration, peak and RMS.
+
+## 7. Live OST loading
+
+`data/music.json` is still the game's slot book. A slot may now contain:
+
+```json
+{
+  "index": 6,
+  "track": 0,
+  "name": "Petrified Jungle",
+  "gain": 0.0,
+  "file": ".cache/music/audio/petrified_jungle.wav",
+  "bank": "osrs"
+}
+```
+
+The client:
+
+- polls `data/music.json` every 0.5 s;
+- swaps the bed when the slot or a WAV's mtime changes, with a crossfade;
+- keeps cache-MIDI playback exactly as before when `file` is absent;
+- supports custom files for jingles, biomes and champion stings too.
+
+Slots:
+
+- `menu`, `select`, `match`, `combat`, `victory`, `defeat`;
+- `biome:<id>` (e.g. `biome:river`);
+- `jingle:<name>` (e.g. `jingle:first_blood`);
+- `champion:<id>` (creates a `pick_<id>` jingle and maps the champion).
+
+```sh
+rift-music ost status
+rift-music ost assign match petrified_jungle
+rift-music ost assign champion zulrah coil_sting --gain 0.5
+rift-music ost assign-cache match --index 6 --track 362 --name "Karamja Jam"
+rift-music ost clear match
+```
+
+After `render_song`, assigning the same song again refreshes the file and the
+running client crossfades to the new render without a restart.
+
+## 8. Cache library and synth effects
+
+```sh
+rift-music cache list --index 6 --limit 20
+rift-music cache get 362
+rift-music cache export 362 --out /tmp/karamja.mid
+rift-music cache import 362 --title "Karamja Jam (Rift Mix)"
+rift-music cache sounds --limit 20
+rift-music cache sound 2498
+rift-music cache sound-export 2498
+```
+
+- Index 6 is music, index 11 is jingles/fanfares.
+- Names are taken from `data/music.json` where the project has one; unknown
+  tracks are listed by id. Add a `data/music/cache_names.json` map such as
+  `{ "6:362": "Karamja Jam" }` to name more tracks for the library view.
+- `cache sound` reports oscillator waveforms, detune, delays, filters, gates,
+  delays and a coarse classification (`sine`, `square`, `saw`, `noise`,
+  `filtered`, `modulated`, `gated`, `percussive`).
+- `cache sound-export` writes a WAV for sampling or for `import_audio`.
+
+## 9. MCP
+
+OpenCode configuration (global or project):
+
+```jsonc
+{
+  "mcp": {
+    "rift-music": {
+      "type": "local",
+      "command": [
+        "/absolute/path/to/MobaScape/target/release/rift-music",
+        "--root",
+        "/absolute/path/to/MobaScape",
+        "serve"
+      ],
+      "enabled": true
+    }
+  }
+}
+```
+
+Claude Desktop-style clients use the same command/args under `mcpServers`.
+
+The server speaks newline-delimited JSON-RPC 2.0 on stdio and logs to stderr.
+Tools:
+
+| Area | Tools |
+|---|---|
+| library | `library_list`, `library_reload`, `library_get`, `library_remove` |
+| compose | `compose_song`, `import_midi`, `import_audio` |
+| edit | `song_get`, `song_set_notes`, `song_patch`, `song_set_tempo`, `song_transpose`, `song_quantize`, `song_analyze` |
+| render | `render_song` |
+| banks | `soundfonts_list`, `soundfont_presets`, `soundfont_fetch` |
+| OST | `ost_status`, `ost_assign`, `ost_assign_cache`, `ost_clear` |
+| cache | `cache_music_list`, `cache_music_get`, `cache_music_export`, `cache_music_import`, `cache_sound_list`, `cache_sound_get`, `cache_sound_export` |
+| help | `help` |
+
+Typical assistant workflow:
+
+1. `soundfonts_list` — check for `osrs.sf2`.
+2. `compose_song` — prompt + bank + bars + seed.
+3. `song_get` / `song_analyze` — listen conceptually; inspect parts and ranges.
+4. `song_set_notes` — fix or add a melody/harmony line.
+5. `render_song` — write the WAV.
+6. `ost_assign` — hot-load it.
+7. `library_list` — keep the catalogue tidy.
+
+The MCP server is a normal local process; no network service or API key is
+involved.
+
+## 10. Tests
+
+```sh
+cargo test -p rift-music
+cargo test -p rift-music-tool
+cargo test -p rift-client music::
+```
+
+Tests cover MIDI round-trips, tempo maps, transposition, quantization,
+deterministic composition, WAV I/O, library/OST edits, MCP initialization,
+SoundFont registry defaults, and the client's custom-file pick parsing. SF2
+rendering itself is exercised manually when a bank is installed; no Jagex asset
+is required in CI.
+
+Manual bank check:
+
+```sh
+cargo run -p rift-music-tool -- soundfonts list
+cargo run -p rift-music-tool -- compose "calm menu loop in C major, 8 bars"
+cargo run -p rift-music-tool -- render <id> --bank gm
+```

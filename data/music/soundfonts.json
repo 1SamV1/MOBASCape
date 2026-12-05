@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "banks": [
+    {
+      "id": "osrs",
+      "name": "OSRS SoundFont",
+      "category": "osrs",
+      "path": ".cache/soundfonts/osrs.sf2",
+      "kind": "sf2",
+      "url": "",
+      "credit": "Community OSRS soundbank. Jagex-derived; local use only."
+    },
+    {
+      "id": "rs3",
+      "name": "RS3 / Pre-RS3 SoundFont",
+      "category": "rs3",
+      "path": ".cache/soundfonts/rs3.sf2",
+      "kind": "sf2",
+      "url": "",
+      "credit": "Community pre-RS3 soundbank. Jagex-derived; local use only."
+    },
+    {
+      "id": "gm",
+      "name": "General MIDI fallback",
+      "category": "custom",
+      "path": ".cache/soundfonts/gm.sf2",
+      "kind": "sf2",
+      "url": "",
+      "credit": "Any General MIDI SoundFont you have the right to use."
+    }
+  ]
+}

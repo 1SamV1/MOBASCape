@@ -56,10 +56,12 @@ crates/proto/    (planned) wire messages + snapshot encoding
 crates/server/   (planned) match instances, lobby, auth-lite
 crates/render/   (planned) shared OSRS-style renderer
 crates/ui/       (planned) HUD, shop, scoreboard, lobby, minimap
+crates/music/    song/MIDI model, composer, SF2 render, library, OST edits
+crates/music-tool/ rift-music CLI + music MCP server
 crates/editor/   (planned) map editor + procedural generator
 crates/bots/     (planned) dev slot fillers and headless soak tests
 crates/mcp/      (planned) dev MCP server
-data/            (planned) champions, abilities, items, maps, waves, UI
+data/            champions, abilities, items, maps, waves, UI, music
 docs/            architecture, asset pipeline, roadmap, ADRs
 docs/reference/  archived Java-era work; never built
 ```
@@ -91,7 +93,12 @@ cargo run -p rift-client -- --demo-combat
 cargo run -p rift-client -- --demo-camp --timescale 4
 cargo run -p rift-client -- --demo-kit --timescale 4
 cargo run -p rift-client -- --timescale 20
+cargo run -p rift-music-tool -- soundfonts list
+cargo run -p rift-music-tool -- compose "calm menu loop in D major, 16 bars"
+cargo run -p rift-music-tool -- serve
 ```
+
+Music assets and SoundFonts stay local: see `docs/MUSIC_ENGINE.md`.
 
 Visual checks: use `--shots tools/shots/terrain.txt --present-mode immediate`
 (one load, one PNG per preset, then exit) and `--hot-shaders`/F5 for
@@ -272,7 +279,13 @@ Cache location: `.cache/osrs-235/cache` by default. Pass `--cache` and
   sounds; shared hit, release, cast, shop and UI sounds live in
   `data/sounds.json` and a champion's `sounds` map overrides them by name.
   Kit abilities sound by action type (`kit_*` names, `Action::sound_name`).
-  Only King Awowogei has hand-picked signature sounds so far. No music.
+  Only King Awowogei has hand-picked signature sounds so far.
+- Music: cache MIDI indices 6/11 are played by the client's oscillator synth;
+  `data/music.json` picks beds, biomes, jingles and champion stings. A custom
+  `file` pick plays a rendered WAV. `crates/music` + `crates/music-tool` compose
+  original MIDI, render with local OSRS/RS3 SF2 banks, and edit the library and
+  OST slots through an MCP server. Banks and renders stay in `.cache`; see
+  `docs/MUSIC_ENGINE.md`.
 - Ambient, non-combat scenery creatures (butterflies, monkey-riding pasture
   cows, shore crabs) share the unit renderer but use `UnitKind::Ambient`, team
   2, no health bars, and no targeting or attacks.

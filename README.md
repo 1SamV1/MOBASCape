@@ -89,6 +89,10 @@ designed for fast-paced low-team-count matches.
 - `crates/sim` — deterministic tile grid, collision, and A* pathfinding
 - `crates/tools` — `rift-tools` CLI for cache inspection, OBJ export and
   MIDI dumping
+- `crates/music` + `crates/music-tool` — separate music engine:
+  prompt-to-MIDI composition, OSRS/RS3 SoundFont rendering, an MCP server,
+  a song library, cache track/synth inspection, and live OST assignment
+  (see [docs/MUSIC_ENGINE.md](docs/MUSIC_ENGINE.md))
 - `crates/ui` — interface drawing layer and stage 3 interface: sprites,
   nine-slice panels, bitmap fonts, paragraph wrapping, clipping, whole-number
   scaling, `HudState`, scale by fit, the collapse order, the score strip,
@@ -137,6 +141,12 @@ cargo run -p rift-tools -- sprite 447 /tmp/wood.png
 cargo run -p rift-tools -- texture 60 /tmp/leaves.png
 cargo run -p rift-tools -- music 362 --out /tmp/karamja_jam.mid
 cargo run -p rift-tools -- music-list --index 11
+
+# Music engine: compose, render through a local SF2, and hot-load an OST slot
+cargo run -p rift-music-tool -- soundfonts list
+cargo run -p rift-music-tool -- compose "calm jungle menu loop in D major, 16 bars" --assign menu
+cargo run -p rift-music-tool -- library
+cargo run -p rift-music-tool -- serve   # MCP stdio server
 
 # Render the 5x5 block and open the hero-select screen
 cargo run -p rift-client

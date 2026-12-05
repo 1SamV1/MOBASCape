@@ -1,0 +1,17 @@
+[package]
+name = "rift-music"
+description = "MIDI composition, SoundFont rendering and OST library for Rift"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing.workspace = true
+midly.workspace = true
+rustysynth.workspace = true
+rodio.workspace = true

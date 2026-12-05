@@ -185,6 +185,10 @@ it to see where load time goes before optimising.
 - `--mute`: no sound. `--shots` and `--benchmark` are always silent.
 - `--no-music`: keep sound effects but leave the cache music bed off. The
   bed follows the screen: menu, hero select, match, victory or defeat.
+- `rift-music` is the separate music engine: prompt-to-MIDI, SF2 rendering,
+  the song library, cache remixes, and MCP. Use `rift-music serve` for the MCP
+  server or `rift-music compose "..." --assign match` for the CLI; see
+  `docs/MUSIC_ENGINE.md`.
 - `rift-tools music ID --out track.mid` rebuilds a standard MIDI file from
   cache index 6. `--index 11` dumps a fanfare instead. `music-list` decodes
   every group and reports failures and track counts.
