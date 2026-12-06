@@ -2031,29 +2031,38 @@ fn arrange_section(
 ) {
     let palette = section_palette(section, voices);
     let center = section_voicing_center(section);
+    let voicings = plan_voicings(spans, center);
     arrange_harmony(
         song,
         section,
         spans,
+        &voicings,
         &palette.harmony,
         beats_per_bar,
-        center,
     );
-    arrange_bass(song, section, spans, palette.bass, beats_per_bar);
-    arrange_arpeggios(song, section, start_beat, spans, &palette.arps, rng, center);
+    arrange_bass(song, section, spans, palette.bass, beats_per_bar, rng);
+    arrange_arpeggios(
+        song,
+        section,
+        start_beat,
+        spans,
+        &voicings,
+        &palette.arps,
+        rng,
+    );
     arrange_melody(
         song,
         section,
         start_beat,
         beats_per_bar,
         spans,
+        &voicings,
         &palette.leads,
         palette.harmony.first().copied(),
         root,
         mode,
         rng,
         theme_motif,
-        center,
     );
     arrange_percussion(
         song,
@@ -2064,6 +2073,21 @@ fn arrange_section(
         drums,
     );
     arrange_timpani(song, section, spans, palette.timpani);
+}
+
+fn plan_voicings(spans: &[ChordSpan], center: i32) -> Vec<Vec<u8>> {
+    let mut out = Vec::with_capacity(spans.len());
+    let mut previous = Vec::new();
+    for span in spans {
+        let voicing = if previous.is_empty() {
+            span.chord.voicing(center, 4)
+        } else {
+            span.chord.voicing_near(center, 4, &previous)
+        };
+        previous = voicing.clone();
+        out.push(voicing);
+    }
+    out
 }
 
 fn section_voicing_center(section: &DescribedSection) -> i32 {
@@ -2086,21 +2110,29 @@ fn arrange_harmony(
     song: &mut Song,
     section: &DescribedSection,
     spans: &[ChordSpan],
+    voicings: &[Vec<u8>],
     voices: &[&Voice],
     beats_per_bar: f64,
-    center: i32,
 ) {
     if section.kind.is_cadenza() {
         return;
     }
-    // One open voicing per chord, doubled at octaves by the different beds.
-    // This prevents the strings, pad and choir from choosing independent
-    // inversions that put a minor second between two sustained parts.
-    for span in spans {
-        let voicing = span.chord.voicing(center, 4);
+    for (span_index, span) in spans.iter().enumerate() {
+        let voicing = &voicings[span_index];
         if voicing.is_empty() {
             continue;
         }
+        let length = span.end - span.start;
+        // Re-articulate long chords at their midpoint. The pitch content is
+        // unchanged, so this adds a slow pulse and air without new clashes.
+        let attacks: &[(f64, f64, f32)] = if length >= 8.0 {
+            &[
+                (0.0, length * 0.5 - 0.03, 0.0),
+                (length * 0.5, length * 0.5 - 0.03, 2.5),
+            ]
+        } else {
+            &[(0.0, length - 0.03, 0.0)]
+        };
         for voice in voices {
             if section.no_strings && voice.name.contains("string") {
                 continue;
@@ -2112,23 +2144,38 @@ fn arrange_harmony(
                 InstrumentRole::Choir => 30.0,
                 _ => continue,
             };
-            // Each bed takes a different slice of the same voicing: strings
-            // the full chord, pad the upper three notes, choir the lower
-            // three. Subsets cannot introduce a semitone pair that was not
-            // already in the base voicing.
             let notes: &[u8] = match voice.role {
-                InstrumentRole::Pad if voicing.len() > 3 => &voicing[1..],
-                InstrumentRole::Choir if voicing.len() > 3 => &voicing[..3],
-                _ => &voicing,
+                InstrumentRole::Pad if voicing.len() > 3 => {
+                    if span_index % 2 == 0 {
+                        &voicing[1..]
+                    } else {
+                        &voicing[..3]
+                    }
+                }
+                InstrumentRole::Choir if voicing.len() > 3 => {
+                    if span_index % 2 == 0 {
+                        &voicing[..3]
+                    } else {
+                        &voicing[1..]
+                    }
+                }
+                _ => voicing.as_slice(),
             };
             if voice.program == 45 {
-                // Pizzicato strings are a rhythmic pluck, not a pad. Play a
-                // light chord on each beat instead of sustaining for bars.
-                let bars = ((span.end - span.start) / beats_per_bar).round().max(1.0) as u32;
+                let bars = (length / beats_per_bar).round().max(1.0) as u32;
                 for bar in 0..bars {
                     let bar_start = span.start + bar as f64 * beats_per_bar;
-                    for (offset, duration) in [(0.0, 0.3), (1.0, 0.22), (2.0, 0.3), (3.0, 0.22)] {
-                        if offset >= beats_per_bar {
+                    // Vary the pluck: the second half of a span gets a lighter
+                    // syncopated answer instead of repeating the same four
+                    // beats.
+                    let offsets: &[(f64, f64)] = match span_index % 4 {
+                        0 => &[(0.0, 0.3), (1.0, 0.22), (2.0, 0.3), (3.0, 0.22)],
+                        1 => &[(0.0, 0.22), (0.5, 0.18), (2.0, 0.3), (3.5, 0.2)],
+                        2 => &[(0.0, 0.4), (1.5, 0.3), (2.0, 0.4), (3.0, 0.25)],
+                        _ => &[(0.0, 0.2), (0.5, 0.2), (1.0, 0.3), (2.5, 0.2), (3.0, 0.3)],
+                    };
+                    for (offset, duration) in offsets {
+                        if *offset >= beats_per_bar {
                             continue;
                         }
                         for (index, key) in notes.iter().enumerate() {
@@ -2137,7 +2184,7 @@ fn arrange_harmony(
                                     .clamp(18.0, 100.0) as u8;
                             song.notes.push(Note {
                                 start: bar_start + offset,
-                                duration,
+                                duration: *duration,
                                 key: *key,
                                 velocity,
                                 channel: voice.channel,
@@ -2150,20 +2197,22 @@ fn arrange_harmony(
                 }
                 continue;
             }
-            let duration = (span.end - span.start - 0.03).max(0.1);
-            for (index, key) in notes.iter().enumerate() {
-                let velocity = (base_velocity + section.energy * 22.0 - index as f32 * 2.0)
-                    .clamp(18.0, 105.0) as u8;
-                song.notes.push(Note {
-                    start: span.start,
-                    duration,
-                    key: *key,
-                    velocity,
-                    channel: voice.channel,
-                    program: voice.program,
-                    bank: 0,
-                    percussion: false,
-                });
+            for (offset, duration, lift) in attacks {
+                for (index, key) in notes.iter().enumerate() {
+                    let velocity = (base_velocity + section.energy * 22.0 + lift
+                        - index as f32 * 2.0)
+                        .clamp(18.0, 105.0) as u8;
+                    song.notes.push(Note {
+                        start: span.start + offset,
+                        duration: *duration,
+                        key: *key,
+                        velocity,
+                        channel: voice.channel,
+                        program: voice.program,
+                        bank: 0,
+                        percussion: false,
+                    });
+                }
             }
         }
     }
@@ -2175,14 +2224,16 @@ fn arrange_bass(
     spans: &[ChordSpan],
     voice: Option<&Voice>,
     beats_per_bar: f64,
+    rng: &mut Rng,
 ) {
     let Some(voice) = voice else {
         return;
     };
-    let pattern = bass_pattern(section.kind);
-    for span in spans {
+    let patterns = bass_patterns(section.kind);
+    for (span_index, span) in spans.iter().enumerate() {
         let bars = ((span.end - span.start) / beats_per_bar).round().max(1.0) as u32;
         for bar in 0..bars {
+            let pattern = patterns[(span_index + (bar as usize) / 2) % patterns.len()];
             let bar_start = span.start + bar as f64 * beats_per_bar;
             for &(offset, duration, kind) in pattern {
                 if offset >= beats_per_bar {
@@ -2204,11 +2255,12 @@ fn arrange_bass(
                 if section.kind.is_cadenza() {
                     velocity = velocity.min(46.0);
                 }
+                velocity += rng.range(-3, 4) as f32;
                 song.notes.push(Note {
                     start: bar_start + offset,
                     duration,
                     key,
-                    velocity: velocity as u8,
+                    velocity: velocity.clamp(16.0, 118.0) as u8,
                     channel: voice.channel,
                     program: voice.program,
                     bank: 0,
@@ -2219,22 +2271,48 @@ fn arrange_bass(
     }
 }
 
-fn bass_pattern(kind: SectionKind) -> &'static [(f64, f64, u8)] {
+fn bass_patterns(kind: SectionKind) -> &'static [&'static [(f64, f64, u8)]] {
     match kind {
-        SectionKind::Cadenza | SectionKind::Outro => &[(0.0, 4.0, 0)],
-        SectionKind::Exposition => &[(0.0, 2.0, 0), (2.0, 2.0, 5)],
-        SectionKind::Bridge => &[(0.0, 1.0, 0), (1.0, 1.0, 5), (2.0, 1.0, 7), (3.0, 1.0, 5)],
-        SectionKind::Climax => &[
-            (0.0, 0.5, 0),
-            (0.5, 0.5, 0),
-            (1.0, 0.5, 5),
-            (1.5, 0.5, 0),
-            (2.0, 0.5, 0),
-            (2.5, 0.5, 0),
-            (3.0, 0.5, 5),
-            (3.5, 0.5, 0),
+        SectionKind::Cadenza | SectionKind::Outro => &[
+            &[(0.0, 4.0, 0)],
+            &[(0.0, 2.0, 0), (2.0, 2.0, 7)],
+            &[(0.0, 3.0, 0), (3.0, 1.0, 5)],
         ],
-        _ => &[(0.0, 2.0, 0), (2.0, 1.0, 5), (3.0, 1.0, 0)],
+        SectionKind::Exposition => &[
+            &[(0.0, 2.0, 0), (2.0, 2.0, 5)],
+            &[(0.0, 4.0, 0)],
+            &[(0.0, 2.0, 0), (2.0, 1.0, 5), (3.0, 1.0, 7)],
+        ],
+        SectionKind::Bridge => &[
+            &[(0.0, 1.0, 0), (1.0, 1.0, 5), (2.0, 1.0, 7), (3.0, 1.0, 5)],
+            &[(0.0, 1.5, 0), (1.5, 0.5, 5), (2.0, 1.0, 7), (3.0, 1.0, 5)],
+            &[
+                (0.0, 0.5, 0),
+                (0.5, 0.5, 0),
+                (1.0, 1.0, 5),
+                (2.0, 1.0, 7),
+                (3.0, 1.0, 5),
+            ],
+        ],
+        SectionKind::Climax => &[
+            &[
+                (0.0, 0.5, 0),
+                (0.5, 0.5, 0),
+                (1.0, 0.5, 5),
+                (1.5, 0.5, 0),
+                (2.0, 0.5, 0),
+                (2.5, 0.5, 0),
+                (3.0, 0.5, 5),
+                (3.5, 0.5, 0),
+            ],
+            &[(0.0, 2.0, 0), (2.0, 2.0, 5)],
+            &[(0.0, 1.0, 0), (1.0, 1.0, 5), (2.0, 1.0, 7), (3.0, 1.0, 5)],
+        ],
+        _ => &[
+            &[(0.0, 2.0, 0), (2.0, 1.0, 5), (3.0, 1.0, 0)],
+            &[(0.0, 1.0, 0), (1.0, 1.0, 5), (2.0, 1.0, 7), (3.0, 1.0, 5)],
+            &[(0.0, 2.0, 0), (2.0, 2.0, 7)],
+        ],
     }
 }
 
@@ -2243,9 +2321,9 @@ fn arrange_arpeggios(
     section: &DescribedSection,
     start_beat: f64,
     spans: &[ChordSpan],
+    voicings: &[Vec<u8>],
     voices: &[&Voice],
     rng: &mut Rng,
-    center: i32,
 ) {
     if voices.is_empty() {
         return;
@@ -2258,37 +2336,52 @@ fn arrange_arpeggios(
     let closing = section.name.to_ascii_lowercase().contains("closing")
         || section.text.to_ascii_lowercase().contains("fade out");
     for (voice_index, voice) in voices.iter().enumerate() {
-        for span in spans {
-            let tones = span.chord.voicing(center, 4);
+        for (span_index, span) in spans.iter().enumerate() {
+            // In the larger sections, let the arpeggio instruments answer each
+            // other chord by chord instead of doubling every span.
+            if voices.len() > 1
+                && !section.kind.is_cadenza()
+                && span_index % voices.len() != voice_index
+            {
+                continue;
+            }
+            let base = &voicings[span_index];
+            let mut tones = base.clone();
+            tones.extend(span.chord.safe_upper_from(base));
+            tones.sort();
+            tones.dedup();
             if tones.len() < 2 {
                 continue;
             }
-            let step = match (section.kind, voice_index) {
-                (SectionKind::Cadenza, _) => 0.25,
-                (SectionKind::Bridge, 0) => 0.25,
-                (SectionKind::Bridge, _) => 0.5,
-                (SectionKind::Exposition, _) => 1.0,
-                (SectionKind::Theme | SectionKind::Reprise, 0) => 0.5,
-                (SectionKind::Theme | SectionKind::Reprise, _) => 1.0,
+            let step = match section.kind {
+                SectionKind::Cadenza | SectionKind::Bridge => 0.25,
+                SectionKind::Exposition => 1.0,
                 _ => 0.5,
             };
             let count = (((span.end - span.start) / step).floor() as usize).max(1);
+            let style = (span_index + voice_index) % 4;
+            let mut running = span_index * 3 + voice_index * 2;
             for step_index in 0..count {
-                let pitch = tones[arp_index(section.kind, step_index, tones.len())];
+                if !section.kind.is_cadenza() && rng.chance(0.05) {
+                    running += 1;
+                    continue;
+                }
+                let pitch = tones[arp_index_styled(style, running, tones.len())];
                 let elapsed = (span.start + step_index as f64 * step - start_beat).max(0.0);
                 let progress = (elapsed / total_beats).clamp(0.0, 1.0) as f32;
-                let mut base = 24.0 + section.energy * 28.0 - voice_index as f32 * 3.0;
+                let mut base_velocity = 24.0 + section.energy * 28.0 - voice_index as f32 * 3.0;
                 if section.kind.is_cadenza() {
-                    base *= if closing {
+                    base_velocity *= if closing {
                         1.0 - progress * 0.55
                     } else {
                         0.45 + progress * 0.55
                     };
                 } else if section.kind == SectionKind::Outro {
-                    base *= 1.0 - progress * 0.45;
+                    base_velocity *= 1.0 - progress * 0.45;
                 }
+                let accent = if step_index % 4 == 0 { 5.0 } else { 0.0 };
                 let jitter = rng.range(-4, 4) as f32;
-                let velocity = (base + jitter).clamp(12.0, 105.0) as u8;
+                let velocity = (base_velocity + accent + jitter).clamp(12.0, 108.0) as u8;
                 song.notes.push(Note {
                     start: span.start + step_index as f64 * step,
                     duration: (step * 0.9).max(0.08),
@@ -2299,28 +2392,31 @@ fn arrange_arpeggios(
                     bank: 0,
                     percussion: false,
                 });
+                running += 1;
             }
         }
     }
 }
 
-fn arp_index(kind: SectionKind, step: usize, len: usize) -> usize {
+fn arp_index_styled(style: usize, step: usize, len: usize) -> usize {
     if len == 0 {
         return 0;
     }
-    match kind {
-        SectionKind::Cadenza | SectionKind::Bridge => {
-            if (step / len) % 2 == 0 {
-                step % len
+    let index = match style % 4 {
+        0 => step % len,
+        1 => len - 1 - (step % len),
+        2 => {
+            let period = (2 * len - 2).max(1);
+            let position = step % period;
+            if position < len {
+                position
             } else {
-                len - 1 - (step % len)
+                period - position
             }
         }
-        SectionKind::Outro => len - 1 - (step % len),
-        SectionKind::Exposition => [0usize, 2, 1, 2][step % 4].min(len - 1),
-        SectionKind::Climax => [0usize, 1, 2, 1][step % 4].min(len - 1),
-        _ => [0usize, 1, 2, 3, 2, 1][step % 6].min(len - 1),
-    }
+        _ => [0usize, 2, 4, 2, 1, 3, 5, 3][step % 8] % len,
+    };
+    index.min(len - 1)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2330,19 +2426,19 @@ fn arrange_melody(
     start_beat: f64,
     beats_per_bar: f64,
     spans: &[ChordSpan],
+    voicings: &[Vec<u8>],
     leads: &[&Voice],
     double: Option<&Voice>,
     root: i32,
     mode: &str,
     rng: &mut Rng,
     theme_motif: &mut Option<ThemeMotif>,
-    center: i32,
 ) {
     if section.kind.is_cadenza() || leads.is_empty() {
         return;
     }
     let block_bars = 4.min(section.bars.max(1));
-    let motif = if matches!(section.kind, SectionKind::Theme | SectionKind::Reprise) {
+    let base_motif = if matches!(section.kind, SectionKind::Theme | SectionKind::Reprise) {
         theme_motif.as_ref().map(|motif| motif.notes.clone())
     } else {
         None
@@ -2361,13 +2457,20 @@ fn arrange_melody(
     });
     if matches!(section.kind, SectionKind::Theme | SectionKind::Reprise) && theme_motif.is_none() {
         *theme_motif = Some(ThemeMotif {
-            notes: motif.clone(),
+            notes: base_motif.clone(),
         });
     }
 
+    let block_beats = block_bars as f64 * beats_per_bar;
     let section_end = start_beat + section.bars as f64 * beats_per_bar;
     let blocks = section.bars.div_ceil(block_bars).max(1);
     for block in 0..blocks {
+        let phase = match section.kind {
+            SectionKind::Reprise => (block + 1) % 4,
+            SectionKind::Climax => block % 4,
+            _ => block % 4,
+        };
+        let motif = vary_motif(&base_motif, phase, block_beats, rng);
         let block_start = start_beat + (block * block_bars) as f64 * beats_per_bar;
         let voice = leads[block as usize % leads.len()];
         let octave = melody_octave(voice);
@@ -2376,12 +2479,19 @@ fn arrange_melody(
             if note_start >= section_end {
                 break;
             }
-            let chord = chord_at(spans, note_start);
-            // Use the same upper voicing as the beds and arpeggios, so the
-            // melody cannot introduce a minor ninth against a sustained note.
-            let voicing = chord.voicing(center, 4);
-            let pitch = nearest_pitch_in(degree_pitch(root, mode, note.degree, octave), &voicing);
-            let duration = note.duration.min(section_end - note_start).max(0.08);
+            let span_index = span_index_at(spans, note_start);
+            let span = &spans[span_index];
+            if span.end - note_start < 0.08 {
+                continue;
+            }
+            let chord = &span.chord;
+            let choices = melody_choices(chord, &voicings[span_index]);
+            let pitch = nearest_pitch_in(degree_pitch(root, mode, note.degree, octave), &choices);
+            let duration = note
+                .duration
+                .min(span.end - note_start)
+                .min(section_end - note_start)
+                .max(0.08);
             let accent = if note.strong { 4.0 } else { 0.0 };
             let velocity =
                 (note.velocity as f32 + section.energy * 12.0 + accent).clamp(18.0, 120.0) as u8;
@@ -2400,23 +2510,37 @@ fn arrange_melody(
             && let Some(double) = double
             && double.program != voice.program
         {
-            let double_octave = if octave > 3 { octave - 1 } else { octave + 1 };
             for note in &motif {
                 let note_start = block_start + note.start;
                 if note_start >= section_end {
                     break;
                 }
-                let chord = chord_at(spans, note_start);
-                let voicing = chord.voicing(center, 4);
-                let pitch = nearest_pitch_in(
-                    degree_pitch(root, mode, note.degree, double_octave),
-                    &voicing,
-                );
-                let duration = note.duration.min(section_end - note_start).max(0.08);
+                let span_index = span_index_at(spans, note_start);
+                let span = &spans[span_index];
+                if span.end - note_start < 0.08 {
+                    continue;
+                }
+                let chord = &span.chord;
+                let choices = melody_choices(chord, &voicings[span_index]);
+                let lead_pitch =
+                    nearest_pitch_in(degree_pitch(root, mode, note.degree, octave), &choices);
+                // A lower counterline at least a third below the horn, rather
+                // than a straight octave/unison double.
+                let counter = choices
+                    .iter()
+                    .copied()
+                    .filter(|pitch| *pitch < lead_pitch && lead_pitch - *pitch >= 3)
+                    .max()
+                    .unwrap_or(lead_pitch);
+                let duration = note
+                    .duration
+                    .min(span.end - note_start)
+                    .min(section_end - note_start)
+                    .max(0.08);
                 song.notes.push(Note {
                     start: note_start,
                     duration,
-                    key: pitch,
+                    key: counter,
                     velocity: (note.velocity as f32 * 0.55).clamp(12.0, 80.0) as u8,
                     channel: double.channel,
                     program: double.program,
@@ -2426,6 +2550,85 @@ fn arrange_melody(
             }
         }
     }
+}
+
+fn span_index_at(spans: &[ChordSpan], beat: f64) -> usize {
+    spans
+        .iter()
+        .position(|span| beat >= span.start - 1e-6 && beat < span.end - 1e-6)
+        .unwrap_or_else(|| spans.len().saturating_sub(1))
+}
+
+fn melody_choices(chord: &Chord, base: &[u8]) -> Vec<u8> {
+    let mut choices = base.to_vec();
+    choices.extend(chord.safe_upper_from(base));
+    choices.sort();
+    choices.dedup();
+    choices
+}
+
+fn vary_motif(
+    motif: &[MelodyNote],
+    variation: u32,
+    block_beats: f64,
+    rng: &mut Rng,
+) -> Vec<MelodyNote> {
+    if variation == 0 {
+        return motif.to_vec();
+    }
+    let mut notes = motif.to_vec();
+    for (index, note) in notes.iter_mut().enumerate() {
+        match variation % 4 {
+            1 => {
+                // Diminution with a neighbour-note ornament.
+                if index % 4 == 1 {
+                    note.duration = (note.duration * 0.5).max(0.25);
+                }
+                if !note.strong && index % 3 == 0 {
+                    note.degree += rng.range(-1, 1);
+                }
+            }
+            2 => {
+                // Sequence up a diatonic step and slightly lighter rhythm.
+                note.degree += 1;
+                if index % 3 == 1 {
+                    note.duration = (note.duration * 0.75).max(0.25);
+                }
+            }
+            _ => {
+                // Sequence down and augmentation, like a consequent phrase.
+                note.degree -= 1;
+                if index % 2 == 0 {
+                    note.duration = (note.duration * 1.3).min(2.0);
+                }
+            }
+        }
+        note.degree = note.degree.clamp(2, 14);
+        note.start = note.start.clamp(0.0, (block_beats - 0.25).max(0.0));
+        note.duration = note
+            .duration
+            .min((block_beats - note.start).max(0.1))
+            .max(0.1);
+    }
+    if matches!(variation % 4, 1 | 3) {
+        let last_end = notes
+            .iter()
+            .map(|note| note.start + note.duration)
+            .fold(0.0, f64::max);
+        if last_end + 0.75 <= block_beats {
+            let base = notes.last().map(|note| note.degree).unwrap_or(7);
+            for (index, offset) in [0.0, 0.25, 0.5].into_iter().enumerate() {
+                notes.push(MelodyNote {
+                    start: last_end + offset,
+                    duration: 0.25,
+                    degree: (base + index as i32 - 1).clamp(2, 14),
+                    velocity: 60,
+                    strong: false,
+                });
+            }
+        }
+    }
+    notes
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2670,7 +2873,7 @@ fn arrange_timpani(
     let Some(voice) = voice else {
         return;
     };
-    for span in spans {
+    for (span_index, span) in spans.iter().enumerate() {
         let root = span.chord.bass_pitch(2);
         let fifth = (root as i32 + 7).clamp(0, 127) as u8;
         let velocity = (82.0 + section.energy * 20.0).clamp(70.0, 115.0) as u8;
@@ -2695,6 +2898,23 @@ fn arrange_timpani(
                 bank: 0,
                 percussion: false,
             });
+        }
+        if span_index % 4 == 3 && span.end - span.start >= 8.0 {
+            let roll_start = span.end - 2.0;
+            for step in 0..8 {
+                let key = if step % 2 == 0 { root } else { fifth };
+                let roll_velocity = (58.0 + step as f32 * 4.0).clamp(50.0, 96.0) as u8;
+                song.notes.push(Note {
+                    start: roll_start + step as f64 * 0.25,
+                    duration: 0.2,
+                    key,
+                    velocity: roll_velocity,
+                    channel: voice.channel,
+                    program: voice.program,
+                    bank: 0,
+                    percussion: false,
+                });
+            }
         }
     }
 }

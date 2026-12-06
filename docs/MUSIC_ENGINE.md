@@ -229,8 +229,14 @@ The long-form arranger uses the section map instead of a fixed pop layout:
 - harp, celesta, piano and guitar arpeggios, including the opening and closing
   cadenzas;
 - a four-bar melody cell relayed between the section's lead instruments
-  (ocarina -> piano -> nylon guitar), with strong-beat notes snapped to the
-  current chord;
+  (ocarina -> piano -> nylon guitar), varied by diminution, sequence and
+  augmentation with phrase-end fills; every note is snapped to the current
+  chord voicing;
+- arpeggios that alternate between instruments and patterns, with a safe
+  two-octave extension, rests and accents;
+- bass patterns that change every two bars rather than repeating one cell;
+- long chords re-articulated at their midpoint, with voice-led inversions
+  between spans;
 - congas, ride bells, china cymbals and toms where the text names them;
 - timpani and low choir at the climax;
 - a quiet loop tail at the end when the description asks for a seamless loop.

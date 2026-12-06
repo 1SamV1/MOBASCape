@@ -299,6 +299,12 @@ impl Chord {
     /// Close voicing with roughly `count` notes near `center`. Every chord tone
     /// gets a chance to appear, so extended chords keep their colour.
     pub fn voicing(&self, center: i32, count: usize) -> Vec<u8> {
+        self.voicing_near(center, count, &[])
+    }
+
+    /// Choose a voicing close to `previous`, for smooth voice leading between
+    /// chords. An empty `previous` is the same as [`Self::voicing`].
+    pub fn voicing_near(&self, center: i32, count: usize, previous: &[u8]) -> Vec<u8> {
         let count = count.max(1);
         let pcs = self.pitch_classes();
         if pcs.is_empty() {
@@ -332,7 +338,7 @@ impl Chord {
         let mut best: Option<(i32, Vec<u8>)> = None;
         loop {
             let pitches: Vec<u8> = indices.iter().map(|&index| candidates[index]).collect();
-            if let Some(score) = voicing_score(self, &pitches, center) {
+            if let Some(score) = voicing_score(self, &pitches, center, previous) {
                 if best
                     .as_ref()
                     .is_none_or(|(best_score, _)| score > *best_score)
@@ -351,6 +357,66 @@ impl Chord {
         } else {
             self.fallback_voicing(center, count)
         }
+    }
+
+    /// A safe upper-octave extension of the current voicing. One note from
+    /// each semitone pair is omitted in the upper octave, so arpeggios and
+    /// melodies can use two octaves without creating minor ninths against
+    /// the sustained beds.
+    pub fn safe_upper_octave(&self, center: i32) -> Vec<u8> {
+        self.safe_upper_from(&self.voicing(center, 4))
+    }
+
+    /// Safe upper-octave extension of an already chosen voicing. This is used
+    /// when the beds have been voice-led to an inversion different from
+    /// [`Self::voicing`].
+    pub fn safe_upper_from(&self, base: &[u8]) -> Vec<u8> {
+        if base.is_empty() {
+            return Vec::new();
+        }
+        let pcs: Vec<i32> = base.iter().map(|pitch| (*pitch % 12) as i32).collect();
+        let mut omit = Vec::new();
+        for (index, pc) in pcs.iter().enumerate() {
+            for other in &pcs[index + 1..] {
+                let distance = (pc - other).rem_euclid(12);
+                if distance == 1 || distance == 11 {
+                    let (low, _high) = if self.function_rank(*pc) <= self.function_rank(*other) {
+                        (*pc, *other)
+                    } else {
+                        (*other, *pc)
+                    };
+                    omit.push(low);
+                }
+            }
+        }
+        base.iter()
+            .filter(|pitch| !omit.contains(&((**pitch % 12) as i32)))
+            .map(|pitch| (pitch + 12).min(120))
+            .collect()
+    }
+
+    fn function_rank(&self, pc: i32) -> i32 {
+        let pc = pc.rem_euclid(12);
+        let intervals = self.intervals();
+        let has = |interval: i32| (self.root + interval).rem_euclid(12) == pc;
+        if intervals.iter().any(|interval| *interval >= 14)
+            && intervals
+                .iter()
+                .filter(|interval| **interval >= 14)
+                .any(|interval| (self.root + interval).rem_euclid(12) == pc)
+        {
+            return 4;
+        }
+        if intervals.len() >= 4 && (self.root + intervals[3]).rem_euclid(12) == pc {
+            return 3;
+        }
+        if has(7) {
+            return 2;
+        }
+        if has(intervals.get(1).copied().unwrap_or(4)) {
+            return 1;
+        }
+        0
     }
 
     fn fallback_voicing(&self, center: i32, count: usize) -> Vec<u8> {
@@ -647,7 +713,7 @@ fn chord_symbol(chord: &Chord) -> String {
     label
 }
 
-fn voicing_score(chord: &Chord, pitches: &[u8], center: i32) -> Option<i32> {
+fn voicing_score(chord: &Chord, pitches: &[u8], center: i32, previous: &[u8]) -> Option<i32> {
     let mut sorted = pitches.to_vec();
     sorted.sort();
     if sorted.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -728,6 +794,18 @@ fn voicing_score(chord: &Chord, pitches: &[u8], center: i32) -> Option<i32> {
         .copied()
         .collect::<std::collections::BTreeSet<_>>();
     score -= (pcs.len() - unique.len()) as i32 * 8;
+
+    if !previous.is_empty() {
+        let count = sorted.len().min(previous.len());
+        let mut movement = 0;
+        for index in 0..count {
+            movement += (sorted[index] as i32 - previous[index] as i32).abs();
+        }
+        score -= movement * 3;
+        let previous_pcs: std::collections::BTreeSet<i32> =
+            previous.iter().map(|pitch| (*pitch % 12) as i32).collect();
+        score += pcs.iter().filter(|pc| previous_pcs.contains(pc)).count() as i32 * 12;
+    }
     Some(score)
 }
 
@@ -975,6 +1053,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn upper_octave_extension_avoids_minor_ninths() {
+        for symbol in ["Gm9", "Cmaj7", "Cmaj7/G", "Ebmaj7", "D7", "Am", "F"] {
+            let chord = Chord::parse(symbol).unwrap();
+            let base = chord.voicing(60, 4);
+            let upper = chord.safe_upper_octave(60);
+            let mut all = base.clone();
+            all.extend(upper);
+            all.sort();
+            for (index, low) in all.iter().enumerate() {
+                for high in &all[index + 1..] {
+                    let distance = *high as i32 - *low as i32;
+                    assert!(
+                        distance % 12 != 1 || distance == 11,
+                        "{symbol}: {low}->{high} in {all:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn voicing_near_prefers_smooth_voice_leading() {
+        let a = Chord::parse("Gm9").unwrap().voicing(60, 4);
+        let b = Chord::parse("Cmaj7/G").unwrap().voicing_near(60, 4, &a);
+        let c = Chord::parse("Cmaj7/G").unwrap().voicing(60, 4);
+        let movement = |x: &[u8], y: &[u8]| {
+            x.iter()
+                .zip(y)
+                .map(|(left, right)| (*left as i32 - *right as i32).abs())
+                .sum::<i32>()
+        };
+        assert!(
+            movement(&a, &b) <= movement(&a, &c),
+            "{a:?} -> {b:?} vs {c:?}"
+        );
     }
 
     #[test]
