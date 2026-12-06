@@ -69,6 +69,74 @@
       "created": 1796528423
     },
     {
+      "id": "baroque",
+      "title": "Baroque",
+      "category": "osrs",
+      "bank": "osrs",
+      "kind": "midi",
+      "midi": "data/music/midi/baroque.mid",
+      "audio": ".cache/music/audio/baroque.wav",
+      "source": null,
+      "bpm": 135.0,
+      "key": "C minor",
+      "duration": 129.97308390022675,
+      "tags": [
+        "triumphant",
+        "minor",
+        "osrs",
+        "loop",
+        "long-form",
+        "arch-form",
+        "modulation",
+        "roman-numerals",
+        "notated-theme",
+        "slow strings",
+        "pizzicato strings",
+        "nylon guitar",
+        "pad 4 choir",
+        "acoustic bass",
+        "harpsichord",
+        "vibraphone",
+        "atmosphere"
+      ],
+      "prompt": "Baroque is a 96-to-103-bar chamber-style waltz in 3/4 time at 135 BPM. Composed by Ian Taylor for the March 15, 2004 RuneScape 2 launch, it serves as the iconic bustling marketplace theme for East Ardougne (famous among players as the soundtrack to pickpocketing Ardougne Knights).\n\n1. Metadata & Technical Specs\n\n• Total Measures. 96–103 bars (~290 beats across 2 minutes and 9 seconds, depending on how the ritardando/outro cadence is barred)\n• Tempo. 135 BPM (brisk Allegro waltz; 0.44 seconds per beat; 1.33 seconds per 3/4 measure)\n• Time Signature. 3/4\n• Cache ID / Track #. Cache ID 99 | Track #21\n• Unlock Location. East Ardougne Market & Ardougne Sewers (shuffles with Knightly and The Tower)\n\n2. Key Signature & Harmonic Profile\n\n• Primary Keys. C Minor / E♭ Major (3 flats: B♭, E♭, A♭), shifting between minor-key Baroque counterpoint and its relative major. (Note: Some community guitar tabs transpose the piece up a half-step to C♯ Minor / E Major to take advantage of open-string resonance on standard-tuned guitar.)\n• Harmonic Feel. Crisp, courtly, and contrapuntal. True to its name, it uses Alberti-style harpsichord arpeggios, pedal tones, and chromatic leading-tone resolutions (G7 -> Cm and B♭7 -> E♭) reminiscent of J.S. Bach or Handel minuets.\n\nCore Chord Progressions\n\n• Main Harpsichord & Guitar Theme (C Minor). Driven by a steady 3/4 Bass - Chord - Chord waltz accompaniment.\n\t• Chords. Cm – G7/B – Cm – Fm | Cm/G – G7 – Cm\n\t• Roman Numerals. i – V65 – i – iv | i64 – V7 – i\n• Relative Major Lift (E♭ Major Bridge). Brightens the mood for the bustling marketplace middle section before pivoting back via a dominant seventh.\n\t• Chords. E♭ – B♭/D – Cm – A♭ | Fm7 – B♭7 – E♭ – G7\n\t• Roman Numerals. I – V6 – vi – IV | ii7 – V7 – I – V7/vi\n\n3. Structural Architecture (Rondo-Minuet Form: A – B – A' – C – A'')\n\nAt a brisk 135 BPM in 3/4 time, the track moves quickly through 8-bar and 16-bar phrases that mimic a classical Baroque dance suite:\n• Section A: Harpsichord & Acoustic Guitar Exposition (~24 bars | 0:00–0:32). Opens with an atmospheric synth swell (FX 4), then launches into the crisp Harpsichord and Nylon Guitar waltz theme anchored by Acoustic Bass and Pizzicato Strings.\n• Section B: Relative Major Marketplace Theme (~24 bars | 0:32–1:04). Modulates to E♭ Major. Vibraphone and Sitar add bright, mercantile percussion colors over light Standard Drum Kit brushwork.\n• Section A': String Counterpoint Reprise (~16 bars | 1:04–1:25). Returns to C Minor with String Ensemble 2 (Slow Strings) and Pad 4 (Choir) weaving a sustained legato counter-melody above the harpsichord.\n• Section C: Basso Continuo & Sitar Interlude (~16 bars | 1:25–1:46). Strips back to a playful call-and-response between the plucked bass/pizzicato strings and high vibraphone/harpsichord ornaments.\n• Section A'': Final Statement & Cadence (~16–23 bars | 1:46–2:09). Full chamber ensemble returns for a final pass of the main theme, resolving cleanly on a C minor cadence to loop back to the top.\n\n4. Melody Transcriptions (Letter Notation in 3/4 Time)\n\n(Note: Each bar contains 3 quarter-note beats: q = quarter note, h = half note, h. = dotted half note, 8 = eighth note.)\n\nA. Main Theme — Section A (C Minor | Harpsichord & Nylon Guitar)\n\nFeatures the signature staccato Baroque bounce outlining Cm and G7:\ntext\nBar 1 (Cm):     C5(q)   G4(8) Eb5(8) D5(8) C5(8)\nBar 2 (G7/B):   B4(q)   G4(q)        D5(q)\nBar 3 (Cm):     C5(q)   G4(8) Eb5(8) D5(8) C5(8)\nBar 4 (Fm):     F5(h)                Eb5(8) D5(8)\nBar 5 (Cm/G):   Eb5(q)  C5(q)        G4(q)\nBar 6 (Ab):     Ab4(q)  C5(q)        Eb5(q)\nBar 7 (G7):     D5(h)                B4(q)\nBar 8 (Cm):     C5(h.)\nUse code with caution.\n\nB. Marketplace Theme — Section B (E♭ Major | Vibraphone & Strings)\n\nA brighter, stepwise melody that climbs up the E♭ major scale:\ntext\nBar 25 (Eb):    Eb5(q)  G5(q)        Bb5(q)\nBar 26 (Bb/D):  F5(h)                D5(q)\nBar 27 (Cm):    Eb5(q)  C5(q)        G4(q)\nBar 28 (Ab):    Ab4(h)               Bb4(8) C5(8)\nBar 29 (Fm7):   D5(q)   Eb5(q)       F5(q)\nBar 30 (Bb7):   G5(q)   F5(q)        Eb5(q)\nBar 31 (Eb):    Eb5(h.)\nBar 32 (G7):    D5(h)                B4(q)   [pivots back to Cm]\nUse code with caution.\n\n5. General MIDI Orchestration (10 Channels)\n\nAccording to the OSRS Wiki, Baroque uses 10 General MIDI patches to simulate a Renaissance/Baroque street ensemble:\n\nMusical Role\tGeneral MIDI Patches\tCompositional Function\nPrimary Lead & Counterpoint\tHarpsichord, Acoustic Guitar (Nylon)\tDrives the crisp, plucked Baroque melody and Alberti-style accompaniment.\nOrnamentation & Color\tSitar, Vibraphone\tAdds sparkling high-end bell tones and exotic marketplace flavor.\nHarmonic Beds\tString Ensemble 2 (Slow Strings), Pad 4 (Choir), FX 4 (Atmosphere)\tFills out the middle sections with warm, sustained chamber harmonies.\nBass & Rhythm\tAcoustic Bass, Pizzicato Strings, Standard Drum Kit\tProvides the upright waltz bassline (1 - 2 - 3) and light rhythmic pulse.",
+      "seed": 99,
+      "loops": true,
+      "sections": [
+        {
+          "name": "A - Harpsichord & Acoustic Guitar Exposition",
+          "start": 0.0,
+          "end": 72.0,
+          "intensity": 0.55
+        },
+        {
+          "name": "B - Relative Major Marketplace Theme",
+          "start": 72.0,
+          "end": 144.0,
+          "intensity": 0.72
+        },
+        {
+          "name": "A' - String Counterpoint Reprise",
+          "start": 144.0,
+          "end": 192.0,
+          "intensity": 0.62
+        },
+        {
+          "name": "C - Basso Continuo & Sitar Interlude",
+          "start": 192.0,
+          "end": 240.0,
+          "intensity": 0.54
+        },
+        {
+          "name": "A'' - Final Statement & Cadence",
+          "start": 240.0,
+          "end": 291.0,
+          "intensity": 0.88
+        }
+      ],
+      "created": 1796530846
+    },
+    {
       "id": "splendour",
       "title": "Splendour",
       "category": "osrs",
