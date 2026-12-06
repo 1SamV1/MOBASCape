@@ -851,6 +851,12 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/music.json");
         let text = std::fs::read_to_string(path).expect("data/music.json");
         let config: MusicConfig = serde_json::from_str(&text).expect("music json");
+        assert_eq!(config.menu.name, "Autumn Voyage");
+        assert_eq!(config.menu.track, 2);
+        assert_eq!(
+            config.menu.file.as_deref(),
+            Some(".cache/music/audio/autumn_voyage.wav")
+        );
         assert_eq!(config.match_track.index, 6);
         assert_eq!(config.match_track.track, 362);
         assert_eq!(config.combat.track, 24);
