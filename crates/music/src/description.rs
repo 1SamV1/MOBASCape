@@ -123,6 +123,10 @@ pub struct DescribedSection {
     pub name: String,
     pub kind: SectionKind,
     pub text: String,
+    /// Key for this section when the piece modulates. `None` inherits the
+    /// previous section or the global key.
+    #[serde(default)]
+    pub key: Option<String>,
     #[serde(default)]
     pub start_seconds: Option<f64>,
     #[serde(default)]
@@ -272,10 +276,39 @@ impl Description {
     }
 }
 
+fn strip_notation_block(text: &str) -> String {
+    let mut out = Vec::new();
+    let mut in_notation = false;
+    for line in text.lines() {
+        let lower = line.to_ascii_lowercase();
+        if !in_notation
+            && (lower.contains("melody transcriptions")
+                || lower.contains("letter notation")
+                || lower.contains("midi tab"))
+        {
+            in_notation = true;
+            continue;
+        }
+        if in_notation {
+            if lower.contains("general midi orchestration")
+                || lower.contains("orchestration (10 channels)")
+                || lower.contains("orchestration (11 channels)")
+            {
+                in_notation = false;
+                out.push(line);
+            }
+            continue;
+        }
+        out.push(line);
+    }
+    out.join("\n")
+}
+
 /// Analyze a prompt. This never fails; unrecognised prose simply leaves fields
 /// empty so the composer can fall back to its mood defaults.
 pub fn analyze(prompt: &str) -> Description {
-    let text = prompt.replace("\r\n", "\n").replace('\r', "\n");
+    let source = prompt.replace("\r\n", "\n").replace('\r', "\n");
+    let text = strip_notation_block(&source);
     let title = detect_title(&text);
     let bpm = detect_bpm(&text);
     let time_signature = detect_time_signature(&text);
@@ -317,12 +350,24 @@ pub fn analyze(prompt: &str) -> Description {
         .or_else(|| infer_key_from_chords(&vocabulary))
         .or_else(|| infer_key_from_chords(&progressions.first().cloned().unwrap_or_default()));
 
+    // Sections can change key (Autumn Voyage: E minor -> C minor). A section
+    // with no explicit key inherits the previous section or the global key.
+    let mut current_key = key.clone();
+    for section in &mut sections {
+        if let Some(section_key) = section.key.clone() {
+            current_key = Some(section_key);
+        } else {
+            section.key = current_key.clone();
+        }
+    }
+
     // Re-score progressions now that the key is known: roman numerals need the
     // key to become concrete chords.
     if let Some(key) = &key {
         let mut rescored = Vec::new();
         for section in &mut sections {
-            if let Some(progression) = extract_progression(&section.text, key) {
+            let section_key = section.key.as_deref().unwrap_or(key);
+            if let Some(progression) = extract_progression(&section.text, section_key) {
                 section.chords = progression.clone();
                 rescored.push(progression);
             } else {
@@ -422,7 +467,9 @@ fn finalize_section_bars(
             };
             match (section.stated_bars, from_time) {
                 (Some(stated), Some(timed)) => {
-                    if stated.abs_diff(timed) <= 3 {
+                    if stated.abs_diff(timed) <= 1 {
+                        stated
+                    } else if stated.abs_diff(timed) <= 3 {
                         timed
                     } else {
                         stated
@@ -804,6 +851,10 @@ fn detect_key(text: &str) -> Option<String> {
                 break;
             }
         }
+        if mode_words.is_empty() {
+            // A bare section label such as "Section A" is not a key.
+            continue;
+        }
         let Some(mode) = Mode::parse(&mode_words.join(" ")) else {
             continue;
         };
@@ -928,10 +979,12 @@ fn labelled_section_marker(line: &str) -> Option<(usize, String, String)> {
         let mut start = 0;
         while let Some(index) = lower[start..].find(token) {
             let absolute = start + index;
-            let label_index = absolute.saturating_sub(1);
+            let Some((label_index, _)) = line[..absolute].char_indices().next_back() else {
+                start = absolute + token.len();
+                continue;
+            };
             let label = line[label_index..].chars().next()?;
-            let before_index = label_index.saturating_sub(1);
-            let before = line[..before_index].chars().next_back();
+            let before = line[..label_index].chars().next_back();
             let boundary = before.is_none_or(|ch| {
                 ch.is_whitespace() || matches!(ch, '/' | '•' | '-' | '–' | '—' | ':')
             });
@@ -967,22 +1020,22 @@ fn is_top_level_heading(line: &str) -> bool {
 }
 
 fn section_marker(line: &str) -> Option<(usize, String, String)> {
-    let lower = line.to_ascii_lowercase();
-    if let Some(index) = lower.find("section ") {
-        let rest = &line[index + "section ".len()..];
+    let trimmed = line.trim_start_matches(|ch: char| {
+        matches!(ch, '•' | '-' | '*' | '#' | ' ' | '\t') || ch.is_ascii_digit() || ch == '.'
+    });
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("section ") {
+        let offset = line.len() - trimmed.len();
+        let rest = &trimmed["section ".len()..];
         let (label, name) = split_section_header(rest);
         if !label.is_empty() {
-            return Some((index, label, name));
+            return Some((offset, label, name));
         }
     }
     if let Some(marker) = labelled_section_marker(line) {
         return Some(marker);
     }
 
-    let trimmed = line.trim_start_matches(|ch: char| {
-        matches!(ch, '•' | '-' | '*' | '#' | ' ' | '\t') || ch.is_ascii_digit() || ch == '.'
-    });
-    let lower = trimmed.to_ascii_lowercase();
     const HEADS: [&str; 16] = [
         "intro",
         "opening",
@@ -1011,6 +1064,14 @@ fn section_marker(line: &str) -> Option<(usize, String, String)> {
         }) {
             // "Bridge: Em - Bm/D - ..." is a chord label, not a section
             // heading. Section headings that also mention bars still pass.
+            if lower.contains("vamp")
+                || lower.contains("progression")
+                || lower.contains("roman numeral")
+                || lower.contains("first half")
+                || lower.contains("second half")
+            {
+                continue;
+            }
             if extract_progression(line, "").is_some() && !lower.contains("bar") {
                 continue;
             }
@@ -1116,6 +1177,7 @@ fn make_section(label: &str, name: &str, text: &str, header: &str) -> DescribedS
     }
     energy = energy.clamp(0.15, 1.0);
 
+    let key = detect_key(&format!("{label} {name}"));
     let start_seconds = clock_values(header).first().map(|(_, seconds)| *seconds);
     let end_seconds = clock_values(header).get(1).map(|(_, seconds)| *seconds);
     let stated_bars = detect_bars(header).or_else(|| detect_bars(text));
@@ -1126,6 +1188,7 @@ fn make_section(label: &str, name: &str, text: &str, header: &str) -> DescribedS
         name: name.to_string(),
         kind,
         text: text.to_string(),
+        key,
         start_seconds,
         end_seconds,
         stated_bars,
@@ -1195,7 +1258,19 @@ fn detect_bars(text: &str) -> Option<u32> {
 }
 
 fn detect_instruments(text: &str) -> Vec<Instrument> {
-    let lower = text.to_ascii_lowercase();
+    let filtered = text
+        .lines()
+        .filter(|line| {
+            let lower = line.to_ascii_lowercase();
+            !lower.contains("guitar/midi")
+                && !lower.contains("midi tab")
+                && !lower.contains("letter notation")
+                && !lower.contains("rhythm values")
+                && !lower.contains("code with care")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let lower = filtered.to_ascii_lowercase();
     let mut out = Vec::new();
 
     // Longest/most specific names first so "nylon guitar" wins over "guitar"
@@ -1230,6 +1305,8 @@ fn detect_instruments(text: &str) -> Vec<Instrument> {
         ("choir aahs", "choir aahs", 52, InstrumentRole::Choir),
         ("choir aah", "choir aahs", 52, InstrumentRole::Choir),
         ("synth pad", "pad", 89, InstrumentRole::Pad),
+        ("pad 1 (new age)", "new age pad", 88, InstrumentRole::Pad),
+        ("new age", "new age pad", 88, InstrumentRole::Pad),
         ("pad 1", "pad", 89, InstrumentRole::Pad),
         ("fantasia", "fantasia pad", 89, InstrumentRole::Pad),
         ("glockenspiel", "glockenspiel", 9, InstrumentRole::Arp),
@@ -1310,6 +1387,20 @@ fn detect_instruments(text: &str) -> Vec<Instrument> {
         ("floor tom", "low tom", 0, InstrumentRole::Percussion),
         ("toms", "toms", 0, InstrumentRole::Percussion),
         ("tom", "tom", 0, InstrumentRole::Percussion),
+        ("taiko drum", "taiko drum", 0, InstrumentRole::Percussion),
+        ("taiko", "taiko drum", 0, InstrumentRole::Percussion),
+        (
+            "reverse cymbal",
+            "reverse cymbal",
+            0,
+            InstrumentRole::Percussion,
+        ),
+        (
+            "reverse crash",
+            "reverse cymbal",
+            0,
+            InstrumentRole::Percussion,
+        ),
         ("ride", "ride cymbal", 0, InstrumentRole::Percussion),
         ("china", "china cymbal", 0, InstrumentRole::Percussion),
         ("shaker", "shaker", 0, InstrumentRole::Percussion),
@@ -1367,6 +1458,12 @@ fn detect_instruments(text: &str) -> Vec<Instrument> {
             }
             ("tom", InstrumentRole::Percussion) => {
                 push_instrument(&mut out, Instrument::percussion("high tom", 50));
+            }
+            ("taiko drum", InstrumentRole::Percussion) => {
+                push_instrument(&mut out, Instrument::percussion("taiko drum", 47));
+            }
+            ("reverse cymbal", InstrumentRole::Percussion) => {
+                push_instrument(&mut out, Instrument::percussion("reverse cymbal", 55));
             }
             ("shaker", InstrumentRole::Percussion) => {
                 push_instrument(&mut out, Instrument::percussion("shaker", 70));
@@ -1433,7 +1530,9 @@ fn collect_chord_vocabulary(text: &str, key: &str) -> Vec<Chord> {
             }
             let explicit_quality = !matches!(
                 candidate.chord.quality,
-                theory::ChordQuality::Major | theory::ChordQuality::Minor
+                theory::ChordQuality::Major
+                    | theory::ChordQuality::Minor
+                    | theory::ChordQuality::Power
             ) || candidate.chord.bass.is_some();
             if explicit_quality {
                 push_unique_chord(&mut out, candidate.chord);
@@ -1483,6 +1582,9 @@ fn extract_progression(text: &str, key: &str) -> Option<Vec<Chord>> {
                 "instead of",
                 "not use",
                 "never uses",
+                "resolving",
+                "restart",
+                "seamlessly",
             ],
         ) {
             continue;

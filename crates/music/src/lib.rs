@@ -30,7 +30,7 @@ pub use compose::{ComposeOptions, Composed, PromptAnalysis, analyze_prompt, comp
 pub use description::{Description, analyze as analyze_description};
 pub use error::{Error, Result};
 pub use library::{Library, SongEntry, default_library_path, slugify};
-pub use song::{Analysis, Note, Section, Song, TempoChange, TimeSignature};
+pub use song::{Analysis, KeyChange, Note, Section, Song, TempoChange, TimeSignature};
 pub use soundfont::{
     BankStatus, PresetInfo, SoundFontBank, SoundFontRegistry, default_registry_path,
     inspect_soundfont, render_midi,

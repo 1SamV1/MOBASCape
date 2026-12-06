@@ -243,6 +243,13 @@ The long-form arranger uses the section map instead of a fixed pop layout:
 - a named piano solo/interlude can select the secondary progression from the
   text (for example the relative-minor bridge), while progressions are
   deduplicated by harmonic identity rather than spelling;
+- sections can declare a new key (`Section B1: Key Change to C Minor`); the
+  arranger uses that key's progression and writes a MIDI key-signature change
+  at the section boundary. A looping modulating piece can end with the
+  dominant of the opening key for a seamless restart;
+- letter-notation and tab blocks are ignored for structure and instrument
+  detection; the engine writes an original melody in the section's key and
+  harmony rather than copying the transcription;
 - synth bass, atmosphere/sci-fi FX, orchestral harp and sustained violins are
   mapped to their General MIDI programs (39, 99, 103, 46 and 40);
 - wind leads (flute, oboe, clarinet, recorder) sit an octave lower than the

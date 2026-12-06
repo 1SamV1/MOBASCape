@@ -106,6 +106,7 @@ pub enum ChordQuality {
     Major9,
     Minor9,
     Add9,
+    MinorAdd9,
     Major6,
     Minor6,
     Sus2,
@@ -141,6 +142,7 @@ impl ChordQuality {
             Self::Major9 => &[0, 4, 7, 11, 14],
             Self::Minor9 => &[0, 3, 7, 10, 14],
             Self::Add9 => &[0, 4, 7, 14],
+            Self::MinorAdd9 => &[0, 3, 7, 14],
             Self::Major6 => &[0, 4, 7, 9],
             Self::Minor6 => &[0, 3, 7, 9],
             Self::Sus2 => &[0, 2, 7],
@@ -176,6 +178,7 @@ impl ChordQuality {
             Self::Major9 => "maj9",
             Self::Minor9 => "m9",
             Self::Add9 => "add9",
+            Self::MinorAdd9 => "m(add9)",
             Self::Major6 => "6",
             Self::Minor6 => "m6",
             Self::Sus2 => "sus2",
@@ -534,6 +537,13 @@ impl Chord {
                 ChordQuality::Major
             };
             (quality, Some(suffix))
+        } else if matches!(suffix, "65" | "43" | "42") {
+            let quality = if lowercase {
+                ChordQuality::Minor7
+            } else {
+                ChordQuality::Dominant7
+            };
+            (quality, Some(suffix))
         } else if suffix.is_empty() {
             let quality = if lowercase {
                 ChordQuality::Minor
@@ -565,7 +575,12 @@ impl Chord {
 
         if let Some(inversion) = inversion {
             let intervals = chord.intervals();
-            let index = if inversion == "6" { 1 } else { 2 };
+            let index = match inversion {
+                "6" | "65" => 1,
+                "64" | "43" => 2,
+                "42" => 3,
+                _ => 0,
+            };
             if let Some(interval) = intervals.get(index) {
                 chord.bass = Some((root + interval).rem_euclid(12));
             }
@@ -889,6 +904,7 @@ fn quality_from_text(text: &str) -> Option<ChordQuality> {
         "maj9" | "M9" => ChordQuality::Major9,
         "m9" | "min9" | "-9" => ChordQuality::Minor9,
         "add9" | "add2" => ChordQuality::Add9,
+        "madd9" | "minadd9" | "madd2" => ChordQuality::MinorAdd9,
         "6" => ChordQuality::Major6,
         "m6" | "min6" => ChordQuality::Minor6,
         "sus2" => ChordQuality::Sus2,
@@ -947,6 +963,11 @@ mod tests {
 
         let a7 = Chord::parse("A7").unwrap();
         assert_eq!(a7.pitch_classes(), vec![9, 1, 4, 7]);
+
+        let em_add9 = Chord::parse("Em(add9)/E").unwrap();
+        assert_eq!(em_add9.quality, ChordQuality::MinorAdd9);
+        assert_eq!(em_add9.bass, Some(4));
+        assert_eq!(em_add9.pitch_classes(), vec![4, 7, 11, 6]);
     }
 
     #[test]
@@ -1022,6 +1043,11 @@ mod tests {
         assert_eq!(first.bass, Some(6));
         let second = Chord::from_roman("I64", "D major").unwrap();
         assert_eq!(second.bass, Some(9));
+        let v65 = Chord::from_roman("V65", "E minor").unwrap();
+        assert_eq!(
+            (v65.root, v65.quality, v65.bass),
+            (11, ChordQuality::Dominant7, Some(3))
+        );
     }
 
     #[test]

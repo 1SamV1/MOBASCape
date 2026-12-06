@@ -11,7 +11,7 @@ pub use crate::description::PromptAnalysis;
 use crate::description::{
     self, DescribedSection, Description, Instrument, InstrumentRole, SectionKind,
 };
-use crate::song::{self, Note, Section, Song, TimeSignature};
+use crate::song::{self, KeyChange, Note, Section, Song, TimeSignature};
 use crate::theory::{self, Chord, ChordQuality};
 
 /// Default tempo for new compositions when the prompt/options do not name one.
@@ -1311,9 +1311,9 @@ fn compose_described(options: ComposeOptions, description: Description) -> Compo
         .clone()
         .or_else(|| description.key.clone())
         .unwrap_or_else(|| mood.default_key(seed));
-    let (root, mode) = theory::parse_key(&key)
-        .map(|(root, mode)| (root, mode.name()))
-        .unwrap_or_else(|| (root_pc(&key), mode_name(&key)));
+    let mode = theory::parse_key(&key)
+        .map(|(_, mode)| mode.name())
+        .unwrap_or_else(|| mode_name(&key));
     let bpm = options
         .bpm
         .or(description.bpm)
@@ -1385,19 +1385,55 @@ fn compose_described(options: ComposeOptions, description: Description) -> Compo
     let mut cursor = 0.0;
     let mut theme_motif: Option<ThemeMotif> = None;
     let mut rng = Rng::new(seed ^ 0x51ed_270b_9e37_79b9);
+    let mut previous_key = key.clone();
+    let mut key_changes: Vec<KeyChange> = Vec::new();
 
-    for section in &sections {
+    for (section_index, section) in sections.iter().enumerate() {
         let start = cursor;
         let end = start + section.bars as f64 * beats_per_bar;
+        let section_key = section.key.clone().unwrap_or_else(|| key.clone());
+        let (section_root, section_mode) = theory::parse_key(&section_key)
+            .map(|(root, mode)| (root, mode.name()))
+            .unwrap_or_else(|| (root_pc(&section_key), mode_name(&section_key)));
+        if section_key != previous_key {
+            key_changes.push(KeyChange {
+                beat: start,
+                key: section_key.clone(),
+            });
+            previous_key = section_key.clone();
+        }
         song.sections.push(Section {
             name: section.title(),
             start,
             end,
             intensity: section.energy,
         });
-        let progression = choose_progression(section, &description, &key, mode);
+        let progression = choose_progression(section, &description, &section_key, section_mode);
         let span_bars = bars_per_chord(section.kind, section.bars, progression.len());
-        let spans = build_spans(start, section.bars, beats_per_bar, &progression, span_bars);
+        let mut spans = build_spans(start, section.bars, beats_per_bar, &progression, span_bars);
+        // When a modulating piece loops, finish with the dominant of the
+        // opening key so the restart is seamless (Autumn Voyage: G7 -> B7 -> Em).
+        if loops && section_index + 1 == sections.len() && section_key != key {
+            if let Some(v7) = Chord::from_roman("V7", &key) {
+                let last_bar_start = end - beats_per_bar;
+                if let Some(last) = spans.last_mut() {
+                    if last.end > last_bar_start + 1e-6 {
+                        last.end = last_bar_start;
+                        spans.push(ChordSpan {
+                            start: last_bar_start,
+                            end,
+                            chord: v7,
+                        });
+                        key_changes.push(KeyChange {
+                            beat: last_bar_start,
+                            key: key.clone(),
+                        });
+                    } else {
+                        last.chord = v7;
+                    }
+                }
+            }
+        }
         arrange_section(
             &mut song,
             section,
@@ -1405,14 +1441,21 @@ fn compose_described(options: ComposeOptions, description: Description) -> Compo
             beats_per_bar,
             &spans,
             &voices,
-            root,
-            mode,
+            section_root,
+            section_mode,
             &mut rng,
             drums,
             &mut theme_motif,
         );
         cursor = end;
     }
+    if loops && previous_key != key {
+        key_changes.push(KeyChange {
+            beat: cursor,
+            key: key.clone(),
+        });
+    }
+    song.key_changes = key_changes;
 
     song.sort_notes();
     if loops {
@@ -1430,6 +1473,13 @@ fn compose_described(options: ComposeOptions, description: Description) -> Compo
     if description.sections.len() >= 5 {
         tags.push("arch-form".into());
     }
+    if description
+        .sections
+        .iter()
+        .any(|section| section.key.as_deref() != Some(key.as_str()))
+    {
+        tags.push("modulation".into());
+    }
     if prompt.to_ascii_lowercase().contains("roman")
         || description
             .sections
@@ -1446,7 +1496,15 @@ fn compose_described(options: ComposeOptions, description: Description) -> Compo
 
     let section_summary = sections
         .iter()
-        .map(|section| format!("{} {}", section.label, section.bars))
+        .map(|section| {
+            let change = section
+                .key
+                .as_deref()
+                .filter(|section_key| *section_key != key)
+                .map(|section_key| format!(" ({section_key})"))
+                .unwrap_or_default();
+            format!("{} {}{}", section.label, section.bars, change)
+        })
         .collect::<Vec<_>>()
         .join(", ");
     let mut palette_instruments = description.instruments.iter().collect::<Vec<_>>();
@@ -1511,6 +1569,7 @@ fn described_sections(
             name: name.clone(),
             kind: kind_from_layout_name(&name),
             text: String::new(),
+            key: None,
             start_seconds: None,
             end_seconds: None,
             stated_bars: Some(section_bars),
@@ -1713,6 +1772,29 @@ fn starts_on_relative_minor(chord: &Chord, key: &str) -> bool {
     mode == theory::Mode::Major && chord.root == (tonic + 9).rem_euclid(12) && chord.is_minor()
 }
 
+fn is_pedal_vamp(progression: &[Chord]) -> bool {
+    progression.len() <= 4
+        && progression.first().is_some_and(|first| {
+            progression
+                .iter()
+                .filter(|chord| chord.root == first.root)
+                .count()
+                >= 3
+        })
+}
+
+fn starts_on_key(chord: &Chord, key: &str) -> bool {
+    let Some((tonic, mode)) = theory::parse_key(key) else {
+        return false;
+    };
+    chord.root == tonic
+        && if mode.is_minor() {
+            chord.is_minor()
+        } else {
+            !chord.is_minor()
+        }
+}
+
 fn choose_progression(
     section: &DescribedSection,
     description: &Description,
@@ -1721,6 +1803,15 @@ fn choose_progression(
 ) -> Vec<Chord> {
     if !section.chords.is_empty() {
         return section.chords.clone();
+    }
+    // The intro can use a short tonic-pedal vamp from the programme note.
+    if section.kind == SectionKind::Intro
+        && let Some(pedal) = description
+            .progressions
+            .iter()
+            .find(|progression| is_pedal_vamp(progression))
+    {
+        return pedal.clone();
     }
     // A named piano solo / interlude can use the secondary progression from
     // the programme note (typically vi - iii6 - IVmaj7 - I6 ...).
@@ -1736,6 +1827,16 @@ fn choose_progression(
         .first()
         .cloned()
         .unwrap_or_default();
+    if !global.is_empty() && !starts_on_key(&global[0], key) {
+        if let Some(matching) = description
+            .progressions
+            .iter()
+            .filter(|progression| progression.len() >= 4 && starts_on_key(&progression[0], key))
+            .max_by_key(|progression| progression.len())
+        {
+            return matching.clone();
+        }
+    }
     let borrowed = borrowed_flat_six(description, key);
     match section.kind {
         SectionKind::Cadenza | SectionKind::Intro | SectionKind::Outro => {
@@ -2176,7 +2277,8 @@ fn arrange_harmony(
         } else {
             &[(0.0, length - 0.03, 0.0)]
         };
-        for voice in voices {
+        let tritone = dominant_tritone_pcs(&span.chord);
+        for (voice_index, voice) in voices.iter().enumerate() {
             if section.no_strings && voice.name.contains("string") {
                 continue;
             }
@@ -2187,23 +2289,37 @@ fn arrange_harmony(
                 InstrumentRole::Choir => 30.0,
                 _ => continue,
             };
-            let notes: &[u8] = match voice.role {
+            let mut notes: Vec<u8> = match voice.role {
                 InstrumentRole::Pad if voicing.len() > 3 => {
                     if span_index % 2 == 0 {
-                        &voicing[1..]
+                        voicing[1..].to_vec()
                     } else {
-                        &voicing[..3]
+                        voicing[..3].to_vec()
                     }
                 }
                 InstrumentRole::Choir if voicing.len() > 3 => {
                     if span_index % 2 == 0 {
-                        &voicing[..3]
+                        voicing[..3].to_vec()
                     } else {
-                        &voicing[1..]
+                        voicing[1..].to_vec()
                     }
                 }
-                _ => voicing.as_slice(),
+                _ => voicing.clone(),
             };
+            // Only the first sustained bed keeps the full V7 tritone. The
+            // other beds omit one side of it, so the cadence stays functional
+            // without three or four sustained minor-second doublings.
+            if let Some((third, seventh)) = tritone {
+                let primary = voice_index == 0 && voice.role == InstrumentRole::Harmony;
+                if !primary {
+                    let omit = if voice.role == InstrumentRole::Pad {
+                        seventh
+                    } else {
+                        third
+                    };
+                    notes.retain(|pitch| ((*pitch % 12) as i32) != omit);
+                }
+            }
             if voice.program == 45 {
                 let bars = (length / beats_per_bar).round().max(1.0) as u32;
                 for bar in 0..bars {
@@ -2265,6 +2381,17 @@ fn arrange_harmony(
             }
         }
     }
+}
+
+fn dominant_tritone_pcs(chord: &Chord) -> Option<(i32, i32)> {
+    let intervals = chord.intervals();
+    if intervals.get(1) != Some(&4) || intervals.get(3) != Some(&10) {
+        return None;
+    }
+    Some((
+        (chord.root + 4).rem_euclid(12),
+        (chord.root + 10).rem_euclid(12),
+    ))
 }
 
 fn chord_fifth_pitch(chord: &Chord, bass: u8) -> u8 {
@@ -2892,18 +3019,18 @@ fn nearest_pitch_in(pitch: u8, choices: &[u8]) -> u8 {
 }
 
 fn lead_velocity_scale(program: u8) -> f32 {
-    if matches!(program, 68..=79) {
-        0.72
-    } else {
-        1.0
+    match program {
+        68..=79 => 0.72,
+        56..=63 => 0.86,
+        _ => 1.0,
     }
 }
 
 fn lead_velocity_cap(program: u8) -> f32 {
-    if matches!(program, 68..=79) {
-        78.0
-    } else {
-        120.0
+    match program {
+        68..=79 => 78.0,
+        56..=63 => 94.0,
+        _ => 120.0,
     }
 }
 
@@ -2973,6 +3100,32 @@ fn arrange_percussion(
         }
         if keys.contains(&52) {
             add(song, 3.0, 52, velocity.saturating_sub(6));
+        }
+        if keys.contains(&47) {
+            if bar % 4 == 0 {
+                add(song, 0.0, 47, velocity.saturating_sub(6));
+            }
+            if bar % 4 == 3 {
+                add(
+                    song,
+                    (beats_per_bar - 1.0).max(0.0),
+                    47,
+                    velocity.saturating_sub(16),
+                );
+            }
+        }
+        if keys.contains(&55) {
+            if bar == 0 {
+                add(song, 0.0, 55, velocity.saturating_sub(12));
+            }
+            if bar + 1 == section.bars {
+                add(
+                    song,
+                    (beats_per_bar - 1.0).max(0.0),
+                    55,
+                    velocity.saturating_sub(20),
+                );
+            }
         }
         if keys.contains(&70) {
             let steps = (beats_per_bar * 2.0) as u32;
@@ -3120,6 +3273,8 @@ mod tests {
         assert_eq!(melody_octave(&flute), 4);
         assert!(lead_velocity_scale(73) < 0.8);
         assert_eq!(lead_velocity_cap(73), 78.0);
+        assert!(lead_velocity_scale(56) < 0.9);
+        assert_eq!(lead_velocity_cap(56), 94.0);
         let piano = Voice {
             name: "piano".into(),
             program: 0,
@@ -3258,6 +3413,35 @@ Section B: Chorus (4 bars). Chords: bVI – bVII – i.";
         assert_eq!(
             progression.iter().map(Chord::display).collect::<Vec<_>>(),
             vec!["F", "G", "Am"]
+        );
+    }
+
+    #[test]
+    fn sections_can_modulate_to_a_new_key_and_progression() {
+        let text = "Autumn Test is a 16-bar piece in E minor at 120 bpm in 4/4.
+Chords: Em – B7/D# – Em – Am | D – G – C – B7.
+Second: Cm – G7/B – Cm – Fm | Bb – Eb – Ab – G7.
+Section A1: Primary Theme in E Minor (8 bars). Strings.
+Section B1: Key Change to C Minor (8 bars). Strings.";
+        let description = crate::description::analyze(text);
+        assert_eq!(description.sections[0].key.as_deref(), Some("E minor"));
+        assert_eq!(description.sections[1].key.as_deref(), Some("C minor"));
+
+        let a = &description.sections[0];
+        assert_eq!(
+            choose_progression(a, &description, "E minor", "minor")
+                .iter()
+                .map(Chord::display)
+                .collect::<Vec<_>>(),
+            vec!["Em", "B7/D#", "Em", "Am", "D", "G", "C", "B7"]
+        );
+        let b = &description.sections[1];
+        assert_eq!(
+            choose_progression(b, &description, "C minor", "minor")
+                .iter()
+                .map(Chord::display)
+                .collect::<Vec<_>>(),
+            vec!["Cm", "G7/B", "Cm", "Fm", "Bb", "Eb", "Ab", "G7"]
         );
     }
 

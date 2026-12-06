@@ -51,6 +51,14 @@ pub struct TempoChange {
     pub bpm: f64,
 }
 
+/// A key-signature change at a musical position. Used for modulating pieces
+/// such as Autumn Voyage (E minor -> C minor -> E minor).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeyChange {
+    pub beat: f64,
+    pub key: String,
+}
+
 /// One note. `start` and `duration` are in quarter-note beats.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Note {
@@ -95,6 +103,8 @@ pub struct Song {
     pub notes: Vec<Note>,
     #[serde(default)]
     pub tempo_changes: Vec<TempoChange>,
+    #[serde(default)]
+    pub key_changes: Vec<KeyChange>,
     #[serde(default)]
     pub sections: Vec<Section>,
     #[serde(default)]
@@ -147,6 +157,7 @@ impl Default for Song {
             key: "C major".into(),
             notes: Vec::new(),
             tempo_changes: Vec::new(),
+            key_changes: Vec::new(),
             sections: Vec::new(),
             tags: Vec::new(),
             prompt: String::new(),
@@ -227,6 +238,12 @@ impl Song {
         if let Some((root, mode)) = split_key(&self.key) {
             let pc = (root + semitones).rem_euclid(12) as usize;
             self.key = format!("{} {mode}", NOTE_NAMES[pc]);
+        }
+        for change in &mut self.key_changes {
+            if let Some((root, mode)) = split_key(&change.key) {
+                let pc = (root + semitones).rem_euclid(12) as usize;
+                change.key = format!("{} {mode}", NOTE_NAMES[pc]);
+            }
         }
     }
 
@@ -322,22 +339,22 @@ impl Song {
         let ppq = self.ppq.max(24);
         let mut tracks: Vec<Vec<TrackEvent<'static>>> = Vec::new();
 
-        let mut conductor = Vec::new();
-        push_meta(
-            &mut conductor,
+        let mut conductor_events: Vec<(u32, u8, MetaMessage<'static>)> = Vec::new();
+        conductor_events.push((
+            0,
             0,
             MetaMessage::TrackName(Box::leak(self.title.clone().into_boxed_str()).as_bytes()),
-        );
-        push_meta(
-            &mut conductor,
+        ));
+        conductor_events.push((
             0,
+            1,
             MetaMessage::TimeSignature(
                 self.time_signature.numerator.max(1),
                 self.time_signature.denominator.max(1).ilog2() as u8,
                 24,
                 8,
             ),
-        );
+        ));
         let mut tempo_events = self.tempo_changes.clone();
         if tempo_events.is_empty() {
             tempo_events.push(TempoChange {
@@ -346,26 +363,56 @@ impl Song {
             });
         }
         tempo_events.sort_by(|a, b| a.beat.total_cmp(&b.beat));
-        let mut last_tick = 0u32;
         for change in &tempo_events {
-            let tick = beat_to_tick(change.beat, ppq);
-            let delta = tick.saturating_sub(last_tick);
             let micros = (60_000_000.0 / change.bpm.max(1.0)).round() as u32;
-            push_meta(
-                &mut conductor,
-                delta,
+            conductor_events.push((
+                beat_to_tick(change.beat, ppq),
+                2,
                 MetaMessage::Tempo(u24::from(micros.min(0x00ff_ffff))),
-            );
+            ));
+        }
+
+        let mut key_events = Vec::new();
+        if let Some((root, major)) = key_signature(&self.key) {
+            key_events.push((0.0, root, major));
+        }
+        for change in &self.key_changes {
+            if let Some((root, major)) = key_signature(&change.key) {
+                key_events.push((change.beat, root, major));
+            }
+        }
+        key_events.sort_by(|left, right| left.0.total_cmp(&right.0));
+        let mut deduped: Vec<(f64, i8, bool)> = Vec::new();
+        for event in key_events {
+            if let Some(last) = deduped.last_mut()
+                && (last.0 - event.0).abs() < 1e-9
+            {
+                *last = event;
+            } else {
+                deduped.push(event);
+            }
+        }
+        for (beat, root, major) in deduped {
+            conductor_events.push((
+                beat_to_tick(beat, ppq),
+                3,
+                MetaMessage::KeySignature(root, major),
+            ));
+        }
+        conductor_events.push((
+            beat_to_tick(self.duration_beats(), ppq),
+            4,
+            MetaMessage::EndOfTrack,
+        ));
+        conductor_events.sort_by_key(|(tick, order, _)| (*tick, *order));
+
+        let mut conductor = Vec::new();
+        let mut last_tick = 0u32;
+        for (tick, _, message) in conductor_events {
+            let delta = tick.saturating_sub(last_tick);
+            push_meta(&mut conductor, delta, message);
             last_tick = tick;
         }
-        if let Some((root, major)) = key_signature(&self.key) {
-            push_meta(&mut conductor, 0, MetaMessage::KeySignature(root, major));
-        }
-        push_meta(
-            &mut conductor,
-            beat_to_tick(self.duration_beats(), ppq).saturating_sub(last_tick),
-            MetaMessage::EndOfTrack,
-        );
         tracks.push(conductor);
 
         let mut groups: BTreeMap<(u8, u8, u16, bool), Vec<Note>> = BTreeMap::new();
@@ -519,6 +566,7 @@ impl Song {
         let mut tempo_changes: Vec<TempoChange> = Vec::new();
         let mut signature = TimeSignature::default();
         let mut signature_key: Option<String> = None;
+        let mut key_changes: Vec<KeyChange> = Vec::new();
         let mut title = String::new();
 
         for track in &smf.tracks {
@@ -585,7 +633,21 @@ impl Song {
                             };
                         }
                         MetaMessage::KeySignature(sharps, minor) => {
-                            signature_key = key_name_from_signature(sharps, minor);
+                            if let Some(key) = key_name_from_signature(sharps, minor) {
+                                let beat = tick as f64 / ppq as f64;
+                                if !key_changes
+                                    .iter()
+                                    .any(|change| (change.beat - beat).abs() < 1e-9)
+                                {
+                                    key_changes.push(KeyChange {
+                                        beat,
+                                        key: key.clone(),
+                                    });
+                                }
+                                if signature_key.is_none() {
+                                    signature_key = Some(key);
+                                }
+                            }
                         }
                         MetaMessage::TrackName(name) if title.is_empty() => {
                             let candidate = String::from_utf8_lossy(name).trim().to_string();
@@ -639,6 +701,7 @@ impl Song {
             key: String::new(),
             notes,
             tempo_changes,
+            key_changes,
             sections: Vec::new(),
             tags: vec!["imported".into()],
             prompt: String::new(),
@@ -894,6 +957,24 @@ mod tests {
         assert_eq!(key_signature("A minor"), Some((0, true)));
         assert_eq!(key_signature("G harmonic minor"), Some((-2, true)));
         assert_eq!(key_signature("F# major"), Some((6, false)));
+    }
+
+    #[test]
+    fn key_changes_survive_a_round_trip() {
+        let mut song = tiny();
+        song.key = "E minor".into();
+        song.key_changes.push(KeyChange {
+            beat: 64.0,
+            key: "C minor".into(),
+        });
+        let parsed = Song::from_midi(&song.to_midi().unwrap()).unwrap();
+        assert_eq!(parsed.key, "E minor");
+        assert!(
+            parsed
+                .key_changes
+                .iter()
+                .any(|change| (change.beat - 64.0).abs() < 0.01 && change.key == "C minor")
+        );
     }
 
     #[test]
