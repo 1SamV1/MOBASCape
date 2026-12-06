@@ -159,6 +159,29 @@ impl DescribedSection {
     }
 }
 
+/// A planned key change, e.g. E minor -> C minor -> E minor for the loop.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Modulation {
+    pub from: String,
+    pub to: String,
+    #[serde(default)]
+    pub return_to: Option<String>,
+    #[serde(default)]
+    pub halfway: bool,
+    #[serde(default)]
+    pub reason: String,
+}
+
+impl Modulation {
+    pub fn summary(&self) -> String {
+        let mut out = format!("{} -> {}", self.from, self.to);
+        if let Some(return_to) = &self.return_to {
+            out.push_str(&format!(" -> {return_to}"));
+        }
+        out
+    }
+}
+
 /// Everything the description parser could understand.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Description {
@@ -170,6 +193,8 @@ pub struct Description {
     /// Explicit bar count when there are no labelled sections.
     #[serde(default)]
     pub bars: Option<u32>,
+    #[serde(default)]
+    pub modulation: Option<Modulation>,
     pub sections: Vec<DescribedSection>,
     /// Strongest progression found anywhere in the text.
     pub chords: Vec<Chord>,
@@ -189,6 +214,8 @@ pub struct PromptAnalysis {
     pub bars: Option<u32>,
     pub duration_seconds: Option<f64>,
     pub sections: usize,
+    #[serde(default)]
+    pub modulation: Option<String>,
     pub instruments: Vec<String>,
     pub chords: Vec<String>,
     pub loops: bool,
@@ -237,6 +264,7 @@ impl Description {
             bars: self.total_bars(),
             duration_seconds: self.estimated_seconds(),
             sections: self.sections.len(),
+            modulation: self.modulation.as_ref().map(Modulation::summary),
             instruments: self
                 .instruments
                 .iter()
@@ -262,6 +290,9 @@ impl Description {
         if let Some(seconds) = self.estimated_seconds() {
             parts.push(format_clock(seconds));
         }
+        if let Some(modulation) = &self.modulation {
+            parts.push(modulation.summary());
+        }
         if !self.sections.is_empty() {
             parts.push(format!("{} sections", self.sections.len()));
         }
@@ -273,6 +304,137 @@ impl Description {
             parts.push(format!("chords {}", names.join(" · ")));
         }
         self.summary = parts.join(" · ");
+    }
+}
+
+fn detect_modulation(text: &str, from_key: Option<&str>) -> Option<Modulation> {
+    let from = from_key?.to_string();
+    let lower = text.to_ascii_lowercase();
+    let mut to = None;
+    for marker in [
+        "modulation to ",
+        "modulates to ",
+        "modulate to ",
+        "key change to ",
+        "changes to ",
+        "change to ",
+    ] {
+        if let Some(index) = lower.find(marker) {
+            let rest = &text[index + marker.len()..];
+            if let Some(key) = detect_key(rest)
+                && key != from
+            {
+                to = Some(key);
+                break;
+            }
+        }
+    }
+
+    let mut reason = String::new();
+    if to.is_none() {
+        let direction = if lower.contains("down") || lower.contains("lower") {
+            -1
+        } else if lower.contains("up") || lower.contains("higher") {
+            1
+        } else {
+            0
+        };
+        if direction != 0 {
+            let semitones = [
+                ("major third", 4),
+                ("minor third", 3),
+                ("perfect fourth", 5),
+                ("perfect fifth", 7),
+                ("major second", 2),
+                ("minor second", 1),
+                ("tritone", 6),
+            ]
+            .iter()
+            .find(|(name, _)| lower.contains(name))
+            .map(|(_, semitones)| *semitones * direction);
+            if let Some(semitones) = semitones
+                && let Some((root, mode)) = theory::parse_key(&from)
+            {
+                let target = (root + semitones).rem_euclid(12);
+                to = Some(theory::key_name(target, mode));
+                reason = format!("{semitones:+} semitones");
+            }
+        }
+    }
+    let to = to?;
+    if to == from {
+        return None;
+    }
+
+    let mut return_to = None;
+    for marker in ["returning to ", "returns to ", "return to ", "back to "] {
+        if let Some(index) = lower.find(marker) {
+            let rest = &text[index + marker.len()..];
+            if let Some(key) = detect_key(rest) {
+                return_to = Some(key);
+                break;
+            }
+        }
+    }
+
+    let halfway = lower.contains("halfway") || lower.contains("half way");
+    if reason.is_empty() {
+        reason = "named modulation".into();
+    }
+    Some(Modulation {
+        from,
+        to,
+        return_to,
+        halfway,
+        reason,
+    })
+}
+
+fn assign_modulation_keys(sections: &mut [DescribedSection], modulation: &Modulation) {
+    if sections.is_empty() {
+        return;
+    }
+    // If the text names the new key on a section (Autumn Voyage's B1), use
+    // that as the modulation anchor. Otherwise place it at the midpoint.
+    let explicit_target = sections.iter().position(|section| {
+        section
+            .key
+            .as_deref()
+            .is_some_and(|key| key != modulation.from)
+    });
+    let total_bars: u32 = sections
+        .iter()
+        .map(|section| section.stated_bars.unwrap_or(4))
+        .sum();
+    let midpoint = total_bars as f64 / 2.0;
+
+    let mut start_bar = 0u32;
+    let count = sections.len();
+    for (index, section) in sections.iter_mut().enumerate() {
+        let bars = section.stated_bars.unwrap_or(4);
+        let end_bar = start_bar + bars;
+        if section.key.is_none() {
+            let is_last = index + 1 == count;
+            let return_key =
+                if is_last && matches!(section.kind, SectionKind::Outro | SectionKind::Cadenza) {
+                    modulation.return_to.clone()
+                } else {
+                    None
+                };
+            let use_target = if let Some(target_index) = explicit_target {
+                index >= target_index
+            } else {
+                end_bar as f64 > midpoint
+            };
+            section.key = Some(if let Some(return_key) = return_key {
+                return_key
+            } else if use_target {
+                modulation.to.clone()
+            } else {
+                modulation.from.clone()
+            });
+        }
+        start_bar = end_bar;
     }
 }
 
@@ -350,6 +512,13 @@ pub fn analyze(prompt: &str) -> Description {
         .or_else(|| infer_key_from_chords(&vocabulary))
         .or_else(|| infer_key_from_chords(&progressions.first().cloned().unwrap_or_default()));
 
+    // A global modulation plan can assign keys to sections that do not name
+    // their own key (Splendour's E minor -> C minor -> E minor).
+    let modulation = detect_modulation(&text, key.as_deref());
+    if let Some(plan) = &modulation {
+        assign_modulation_keys(&mut sections, plan);
+    }
+
     // Sections can change key (Autumn Voyage: E minor -> C minor). A section
     // with no explicit key inherits the previous section or the global key.
     let mut current_key = key.clone();
@@ -420,6 +589,7 @@ pub fn analyze(prompt: &str) -> Description {
         time_signature,
         duration_seconds,
         bars: global_bars,
+        modulation,
         sections,
         chords: vocabulary,
         progressions,
@@ -2031,6 +2201,38 @@ Section B: Closing Cadenza (4 bars | 0:30-0:39). Harp and celesta.";
         assert_eq!(description.sections[0].bars, 14);
         assert_eq!(description.sections[1].bars, 4);
         assert_eq!(description.total_bars(), Some(18));
+    }
+
+    #[test]
+    fn modulation_plan_assigns_section_keys_and_return() {
+        let text = "Test Splendour is a 32-bar piece in E minor at 120 bpm in 3/4.
+Primary Keys. Opens in E Minor, then executes a direct major-third downward modulation to C Minor halfway through before returning to E Minor for the loop.
+Section A: Intro (8 bars). Harp.
+Section B: Theme (8 bars). Strings.
+Section C: Bridge (8 bars). Piano.
+Section D: Outro (8 bars). Harp.";
+        let description = analyze(text);
+        let modulation = description.modulation.as_ref().unwrap();
+        assert_eq!(modulation.summary(), "E minor -> C minor -> E minor");
+        assert_eq!(description.sections[0].key.as_deref(), Some("E minor"));
+        assert_eq!(description.sections[1].key.as_deref(), Some("E minor"));
+        assert_eq!(description.sections[2].key.as_deref(), Some("C minor"));
+        assert_eq!(description.sections[3].key.as_deref(), Some("E minor"));
+    }
+
+    #[test]
+    fn modulation_can_be_inferred_from_a_major_third_down() {
+        let text = "Test is a 16-bar piece in E minor at 120 bpm in 4/4.
+It modulates down a major third halfway through before returning to E minor for the loop.
+Section A: Intro (8 bars). Harp.
+Section B: Outro (8 bars). Harp.";
+        let description = analyze(text);
+        assert_eq!(
+            description.modulation.as_ref().unwrap().summary(),
+            "E minor -> C minor -> E minor"
+        );
+        assert_eq!(description.sections[0].key.as_deref(), Some("E minor"));
+        assert_eq!(description.sections[1].key.as_deref(), Some("E minor"));
     }
 
     #[test]

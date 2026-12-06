@@ -247,6 +247,11 @@ The long-form arranger uses the section map instead of a fixed pop layout:
   arranger uses that key's progression and writes a MIDI key-signature change
   at the section boundary. A looping modulating piece can end with the
   dominant of the opening key for a seamless restart;
+- a global key paragraph can declare a modulation plan, for example
+  "opens in E minor, then a major-third downward modulation to C minor
+  halfway through before returning to E minor for the loop". The parser
+  assigns section keys around the midpoint (or from an explicitly named
+  section), writes the key signatures, and adds the return-to-loop key;
 - letter-notation and tab blocks are ignored for structure and instrument
   detection; the engine writes an original melody in the section's key and
   harmony rather than copying the transcription;
