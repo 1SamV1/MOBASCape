@@ -2,6 +2,83 @@
   "version": 1,
   "songs": [
     {
+      "id": "book_of_spells",
+      "title": "Book of Spells",
+      "category": "osrs",
+      "bank": "osrs",
+      "kind": "midi",
+      "midi": "data/music/midi/book_of_spells.mid",
+      "audio": ".cache/music/audio/book_of_spells.wav",
+      "source": null,
+      "bpm": 110.0,
+      "key": "G dorian",
+      "duration": 327.62301587301585,
+      "tags": [
+        "mysterious",
+        "dorian",
+        "osrs",
+        "loop",
+        "long-form",
+        "arch-form",
+        "pizzicato strings",
+        "french horn",
+        "nylon guitar",
+        "slow strings",
+        "china cymbal",
+        "choir aahs",
+        "vibraphone",
+        "ride bell"
+      ],
+      "prompt": "Book of Spells is a through-composed, arch-form ambient tone poem composed by Ian Taylor for the 2004 RuneScape 2 launch. Rather than relying on tight, repeating 8-bar pop phrases like Flute Salad, it unfolds across 7 distinct programmatic sections over 5 minutes and 28 seconds.\n\n1. Structural Architecture (Arch Form: A \u2013 B \u2013 C \u2013 D \u2013 C' \u2013 B' \u2013 A')\n\nBecause it was originally designed for the misty western reaches of Lumbridge Swamp, the piece uses a symmetrical arch layout that slowly builds in density and tension before receding back into silence:\n\u2022 Section A: Opening Cadenza (~16 bars | 0:00\u20130:35). Opens with a rubato-feeling harp and celesta arpeggio cadenza. It crescendos from near-silence, establishing a floating G Dorian pedal (Gm9 to Cmaj7/G) without any percussion.\n\u2022 Section B: Atmospheric Exposition (~24 bars | 0:35\u20131:28). The steady 110 BPM pulse settles in. Soft congas, ride bells, and pizzicato strings enter alongside a gentle vibraphone motif, creating a submerged, swamp-like groove.\n\u2022 Section C: Primary Theme / \"Chorus\" (~32 bars | 1:28\u20132:38). The emotional core of the track arrives. Nylon guitar, piano, and ocarina take turns carrying the lyrical melody over warm slow strings and Pad 1 (Fantasia).\n\u2022 Section D: Rhythmic Bridge (~20 bars | 2:38\u20133:22). The strings drop out, creating a sudden clearing in the texture. Celesta/chimes and Choir Aahs take over with a brighter, quicker-feeling rhythmic subdivision (creating the illusion of a tempo increase even though the MIDI clock stays at 110 BPM).\n\u2022 Section E: Dark Climax (~24 bars | 3:22\u20134:15). Strings re-enter briefly before the harmony shifts into a heavier, darker minor register. French horns, timpani, and low choir take the lead, giving the piece a mysterious, ancient-magic weight.\n\u2022 Section C': Reprise (~20 bars | 4:15\u20134:58). The tension resolves back into a gentler restatement of the main theme, bringing back the familiar piano and guitar textures.\n\u2022 Section A': Closing Cadenza (~12 bars | 4:58\u20135:28). Mirrors the opening with a decrescendo harp/celesta cadenza that fades out cleanly so the loop restarts seamlessly.\n\n2. Orchestration & General MIDI Palette\n\nIan Taylor built the track using 18 distinct General MIDI channels\u2014an unusually large palette for an early 2004 track\u2014blending acoustic world instruments with early-2000s synth pads:\n\nMusical Role\tMIDI Instruments Used\tCompositional Purpose\nLead Melodies\tPiano, Ocarina, Nylon Guitar, Vibraphone\tPasses the main theme between warm acoustic timbres so a 5.5-minute track never feels repetitive.\nHarmonic Beds\tSlow Strings, Choir Aahs, Pad 1 (Fantasia)\tProvides lush, sustained chords; Fantasia (GM Patch 89) adds that signature early-2000s crystalline shimmer.\nArpeggios & Sparkle\tCelesta, Harp (MIDI acoustic/arpeggio voice)\tFrames the intro and outro cadenzas and outlines the extended 7th and 9th chord tones.\nLow-End & Drama\tFrench Horn, Timpani, Pizzicato Strings\tAnchors the darker middle-to-late climax without using heavy brass or aggressive percussion.\nAmbient Percussion\tHigh/Low Congas, Ride 2, Ride Bell, China Cymbal, High Toms\tReplaces a standard drum kit with soft hand percussion and metallic swells to evoke water and mist.\n\n\n3. Compositional & Harmonic Techniques\n\n\u2022 Half-Time Metric Illusion. Although the MIDI file runs at 110 BPM, the harmonic rhythm moves at one chord every one or two bars. This makes the listener perceive a calm 55 BPM ballad, while giving the MIDI sequencer double the resolution (110 ticks per minute) to program fluid, rippling harp and celesta arpeggios.\n\u2022 Modal Ambiguity (Dorian vs. Aeolian). The track avoids harsh V7 -> i classical resolutions in its main sections. By alternating between G Dorian (using a natural E in Cmaj7 or C/G) and G Natural Minor (using E\u266dmaj7), the harmony feels suspended and weightless\u2014fitting for a track titled after magic and spellcraft.\n\u2022 Timbral Relay (Klangfarbenmelodie-lite). Instead of writing new melodies every 16 bars, Taylor repeats short 4-bar melodic cells and changes the instrument playing them (e.g., Vibraphone -> Piano -> Ocarina -> Nylon Guitar), creating forward momentum through tone color rather than sheer note density.",
+      "seed": 13588094611424726444,
+      "loops": true,
+      "sections": [
+        {
+          "name": "A - Opening Cadenza",
+          "start": 0.0,
+          "end": 64.0,
+          "intensity": 0.36
+        },
+        {
+          "name": "B - Atmospheric Exposition",
+          "start": 64.0,
+          "end": 160.0,
+          "intensity": 0.42000002
+        },
+        {
+          "name": "C - Primary Theme / \"Chorus\"",
+          "start": 160.0,
+          "end": 288.0,
+          "intensity": 0.72
+        },
+        {
+          "name": "D - Rhythmic Bridge",
+          "start": 288.0,
+          "end": 368.0,
+          "intensity": 0.62
+        },
+        {
+          "name": "E - Dark Climax",
+          "start": 368.0,
+          "end": 464.0,
+          "intensity": 1.0
+        },
+        {
+          "name": "C' - Reprise",
+          "start": 464.0,
+          "end": 544.0,
+          "intensity": 0.54
+        },
+        {
+          "name": "A' - Closing Cadenza",
+          "start": 544.0,
+          "end": 600.0,
+          "intensity": 0.15
+        }
+      ],
+      "created": 1796519716
+    },
+    {
       "id": "key_signature_primary_key",
       "title": "Project 1",
       "category": "osrs",
