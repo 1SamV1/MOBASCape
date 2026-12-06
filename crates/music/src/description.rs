@@ -331,7 +331,10 @@ pub fn analyze(prompt: &str) -> Description {
         }
         let mut all = rescored;
         for progression in extract_all_progressions(&text, key) {
-            if !all.iter().any(|existing| existing == &progression) {
+            if !all
+                .iter()
+                .any(|existing| same_progression(existing, &progression))
+            {
                 all.push(progression);
             }
         }
@@ -1006,6 +1009,11 @@ fn section_marker(line: &str) -> Option<(usize, String, String)> {
         if after.is_none_or(|ch| {
             ch.is_whitespace() || matches!(ch, ':' | '(' | '-' | '–' | '—' | '\'' | '’')
         }) {
+            // "Bridge: Em - Bm/D - ..." is a chord label, not a section
+            // heading. Section headings that also mention bars still pass.
+            if extract_progression(line, "").is_some() && !lower.contains("bar") {
+                continue;
+            }
             let char_index = line.len() - trimmed.len();
             let (label, name) = split_section_header(trimmed);
             let label = if label.is_empty() {
@@ -1257,14 +1265,20 @@ fn detect_instruments(text: &str) -> Vec<Instrument> {
         ("cello", "cello", 42, InstrumentRole::Harmony),
         ("contrabass", "contrabass", 43, InstrumentRole::Bass),
         ("double bass", "double bass", 43, InstrumentRole::Bass),
+        ("synth bass 2", "synth bass", 39, InstrumentRole::Bass),
+        ("synth bass", "synth bass", 39, InstrumentRole::Bass),
         ("strings", "strings", 48, InstrumentRole::Harmony),
         ("string", "strings", 48, InstrumentRole::Harmony),
         ("choir", "choir aahs", 52, InstrumentRole::Choir),
-        ("voices", "choir aahs", 52, InstrumentRole::Choir),
         ("pad", "pad", 89, InstrumentRole::Pad),
+        ("fx 4", "atmosphere", 99, InstrumentRole::Pad),
+        ("atmosphere", "atmosphere", 99, InstrumentRole::Pad),
+        ("fx 8", "sci-fi", 103, InstrumentRole::Pad),
+        ("sci-fi", "sci-fi", 103, InstrumentRole::Pad),
         ("organ", "organ", 19, InstrumentRole::Pad),
         ("harp", "harp", 46, InstrumentRole::Arp),
         ("sitar", "sitar", 104, InstrumentRole::Arp),
+        ("violins", "violins", 40, InstrumentRole::Harmony),
         ("bass", "bass", 32, InstrumentRole::Bass),
         ("timpani", "timpani", 47, InstrumentRole::Timpani),
         ("kettledrum", "timpani", 47, InstrumentRole::Timpani),
@@ -1378,6 +1392,18 @@ fn push_instrument(out: &mut Vec<Instrument>, instrument: Instrument) {
     }) {
         out.push(instrument);
     }
+}
+
+fn same_chord(left: &Chord, right: &Chord) -> bool {
+    left.root == right.root && left.quality == right.quality && left.bass == right.bass
+}
+
+fn same_progression(left: &[Chord], right: &[Chord]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(left, right)| same_chord(left, right))
 }
 
 fn push_unique_chord(out: &mut Vec<Chord>, chord: Chord) {
@@ -1903,6 +1929,49 @@ Section B: Closing Cadenza (4 bars | 0:30-0:39). Harp and celesta.";
         assert_eq!(description.sections[0].bars, 14);
         assert_eq!(description.sections[1].bars, 4);
         assert_eq!(description.total_bars(), Some(18));
+    }
+
+    #[test]
+    fn waltz_programme_reads_time_signature_and_synth_palette() {
+        let text = "Splendour is a waltz in 3/4 at 120 bpm in G major.
+Section A: Harp & Atmosphere Intro (24 bars | 0:00-0:36). Harp, FX 4 (Atmosphere), Slow Strings, without drums.
+Section B: Main String & Flute Theme (32 bars | 0:36-1:24). String Ensemble 1, Flute, Synth Bass 2, Pizzicato Strings and Standard Drum Kit.
+Section C: Piano Solo & Bell Interlude (36 bars | 1:24-2:18). Piano, Tubular Bells and FX 8 (Sci-Fi).
+Section A': Harp & Violin Outro (24 bars | 3:06-3:43). Harp and sustained Violins.";
+        let description = analyze(text);
+        assert_eq!(
+            description.time_signature,
+            TimeSignature {
+                numerator: 3,
+                denominator: 4
+            }
+        );
+        assert_eq!(description.sections.len(), 4);
+        assert!((description.bpm.unwrap() - 120.0).abs() < 0.01);
+        assert_eq!(description.key.as_deref(), Some("G major"));
+        let names: Vec<&str> = description
+            .instruments
+            .iter()
+            .map(|instrument| instrument.name.as_str())
+            .collect();
+        for expected in [
+            "harp",
+            "atmosphere",
+            "slow strings",
+            "strings",
+            "flute",
+            "synth bass",
+            "pizzicato strings",
+            "drum kit",
+            "piano",
+            "tubular bells",
+            "sci-fi",
+            "violins",
+        ] {
+            assert!(names.contains(&expected), "missing {expected}: {names:?}");
+        }
+        assert!(!names.contains(&"choir aahs"), "{names:?}");
+        assert!(description.sections[0].no_percussion);
     }
 
     #[test]

@@ -237,6 +237,14 @@ The long-form arranger uses the section map instead of a fixed pop layout:
 - bass patterns that change every two bars rather than repeating one cell;
 - long chords re-articulated at their midpoint, with voice-led inversions
   between spans;
+- time-signature-aware accompaniment: in 3/4 the bass takes the downbeat and
+  the fifth on beats two and three, pizzicato answers on two and three, and a
+  light waltz kit uses bass drum on one and snare on two and three;
+- a named piano solo/interlude can select the secondary progression from the
+  text (for example the relative-minor bridge), while progressions are
+  deduplicated by harmonic identity rather than spelling;
+- synth bass, atmosphere/sci-fi FX, orchestral harp and sustained violins are
+  mapped to their General MIDI programs (39, 99, 103, 46 and 40);
 - congas, ride bells, china cymbals and toms where the text names them;
 - timpani and low choir at the climax;
 - a quiet loop tail at the end when the description asks for a seamless loop.

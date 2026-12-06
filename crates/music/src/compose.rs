@@ -63,8 +63,20 @@ enum Mood {
 
 impl Mood {
     fn from_prompt(prompt: &str) -> Self {
-        let text = prompt.to_ascii_lowercase();
-        let has = |words: &[&str]| words.iter().any(|word| text_has_word(&text, word));
+        // Comparison sentences ("unlike the dark Dorian tension...") should
+        // not decide the mood of the new piece.
+        let mood_text = prompt
+            .split(['.', '!', '?', '\n', ',', ';'])
+            .filter(|sentence| {
+                let lower = sentence.to_ascii_lowercase();
+                !["unlike", "rather than", "instead of", "avoids", "not "]
+                    .iter()
+                    .any(|marker| lower.contains(marker))
+            })
+            .collect::<Vec<_>>()
+            .join(". ")
+            .to_ascii_lowercase();
+        let has = |words: &[&str]| words.iter().any(|word| text_has_word(&mood_text, word));
         if has(&[
             "tribal", "jungle", "savage", "ritual", "island", "karamja", "wild",
         ]) {
@@ -99,6 +111,15 @@ impl Mood {
             "win",
             "radiant",
             "dawn",
+            "bright",
+            "regal",
+            "pastoral",
+            "majestic",
+            "ceremonial",
+            "airy",
+            "elevated",
+            "splendour",
+            "splendor",
         ]) {
             Self::Triumphant
         } else if has(&[
@@ -1680,6 +1701,18 @@ fn is_melodic_arp(program: u8) -> bool {
     matches!(program, 0..=15 | 24..=31 | 46 | 104)
 }
 
+fn is_solo_interlude(section: &DescribedSection) -> bool {
+    let text = format!("{} {}", section.label, section.name).to_ascii_lowercase();
+    text.contains("solo") || text.contains("interlude")
+}
+
+fn starts_on_relative_minor(chord: &Chord, key: &str) -> bool {
+    let Some((tonic, mode)) = theory::parse_key(key) else {
+        return false;
+    };
+    mode == theory::Mode::Major && chord.root == (tonic + 9).rem_euclid(12) && chord.is_minor()
+}
+
 fn choose_progression(
     section: &DescribedSection,
     description: &Description,
@@ -1688,6 +1721,15 @@ fn choose_progression(
 ) -> Vec<Chord> {
     if !section.chords.is_empty() {
         return section.chords.clone();
+    }
+    // A named piano solo / interlude can use the secondary progression from
+    // the programme note (typically vi - iii6 - IVmaj7 - I6 ...).
+    if is_solo_interlude(section)
+        && let Some(alternate) = description.progressions.get(1)
+        && alternate.len() >= 2
+        && starts_on_relative_minor(&alternate[0], key)
+    {
+        return alternate.clone();
     }
     let global = description
         .progressions
@@ -2045,6 +2087,7 @@ fn arrange_section(
         song,
         section,
         start_beat,
+        beats_per_bar,
         spans,
         &voicings,
         &palette.arps,
@@ -2168,11 +2211,17 @@ fn arrange_harmony(
                     // Vary the pluck: the second half of a span gets a lighter
                     // syncopated answer instead of repeating the same four
                     // beats.
-                    let offsets: &[(f64, f64)] = match span_index % 4 {
-                        0 => &[(0.0, 0.3), (1.0, 0.22), (2.0, 0.3), (3.0, 0.22)],
-                        1 => &[(0.0, 0.22), (0.5, 0.18), (2.0, 0.3), (3.5, 0.2)],
-                        2 => &[(0.0, 0.4), (1.5, 0.3), (2.0, 0.4), (3.0, 0.25)],
-                        _ => &[(0.0, 0.2), (0.5, 0.2), (1.0, 0.3), (2.5, 0.2), (3.0, 0.3)],
+                    let offsets: &[(f64, f64)] = if beats_per_bar <= 3.5 {
+                        // Waltz "boom - chick - chick": the bass has the
+                        // downbeat, pizzicato answers on beats two and three.
+                        &[(1.0, 0.25), (2.0, 0.25)]
+                    } else {
+                        match span_index % 4 {
+                            0 => &[(0.0, 0.3), (1.0, 0.22), (2.0, 0.3), (3.0, 0.22)],
+                            1 => &[(0.0, 0.22), (0.5, 0.18), (2.0, 0.3), (3.5, 0.2)],
+                            2 => &[(0.0, 0.4), (1.5, 0.3), (2.0, 0.4), (3.0, 0.25)],
+                            _ => &[(0.0, 0.2), (0.5, 0.2), (1.0, 0.3), (2.5, 0.2), (3.0, 0.3)],
+                        }
                     };
                     for (offset, duration) in offsets {
                         if *offset >= beats_per_bar {
@@ -2218,6 +2267,15 @@ fn arrange_harmony(
     }
 }
 
+fn chord_fifth_pitch(chord: &Chord, bass: u8) -> u8 {
+    let pc = (chord.root + 7).rem_euclid(12);
+    let mut pitch = (bass as i32 / 12) * 12 + pc;
+    if pitch <= bass as i32 {
+        pitch += 12;
+    }
+    pitch.clamp(0, 127) as u8
+}
+
 fn arrange_bass(
     song: &mut Song,
     section: &DescribedSection,
@@ -2229,7 +2287,7 @@ fn arrange_bass(
     let Some(voice) = voice else {
         return;
     };
-    let patterns = bass_patterns(section.kind);
+    let patterns = bass_patterns(section.kind, beats_per_bar <= 3.5);
     for (span_index, span) in spans.iter().enumerate() {
         let bars = ((span.end - span.start) / beats_per_bar).round().max(1.0) as u32;
         for bar in 0..bars {
@@ -2244,7 +2302,7 @@ fn arrange_bass(
                     continue;
                 }
                 let root = span.chord.bass_pitch(2);
-                let fifth = (root as i32 + 7).clamp(0, 127) as u8;
+                let fifth = chord_fifth_pitch(&span.chord, root);
                 let octave = (root as i32 + 12).clamp(0, 127) as u8;
                 let key = match kind {
                     5 => fifth,
@@ -2271,7 +2329,38 @@ fn arrange_bass(
     }
 }
 
-fn bass_patterns(kind: SectionKind) -> &'static [&'static [(f64, f64, u8)]] {
+fn bass_patterns(kind: SectionKind, waltz: bool) -> &'static [&'static [(f64, f64, u8)]] {
+    if waltz {
+        return match kind {
+            SectionKind::Cadenza | SectionKind::Outro => {
+                &[&[(0.0, 3.0, 0)], &[(0.0, 1.5, 0), (1.5, 1.5, 5)]]
+            }
+            SectionKind::Exposition => &[
+                &[(0.0, 1.0, 0), (1.0, 1.0, 5), (2.0, 1.0, 5)],
+                &[(0.0, 1.0, 0), (1.0, 1.0, 5), (2.0, 1.0, 7)],
+            ],
+            SectionKind::Bridge => &[
+                &[(0.0, 1.0, 0), (1.0, 1.0, 5), (2.0, 1.0, 7)],
+                &[(0.0, 1.0, 0), (1.0, 0.5, 5), (1.5, 0.5, 5), (2.0, 1.0, 7)],
+            ],
+            SectionKind::Climax => &[
+                &[
+                    (0.0, 0.5, 0),
+                    (0.5, 0.5, 0),
+                    (1.0, 0.5, 5),
+                    (1.5, 0.5, 0),
+                    (2.0, 0.5, 5),
+                    (2.5, 0.5, 0),
+                ],
+                &[(0.0, 1.0, 0), (1.0, 1.0, 5), (2.0, 1.0, 5)],
+            ],
+            _ => &[
+                &[(0.0, 1.0, 0), (1.0, 1.0, 5), (2.0, 1.0, 5)],
+                &[(0.0, 1.0, 0), (1.0, 1.0, 5), (2.0, 1.0, 7)],
+                &[(0.0, 1.5, 0), (1.5, 1.5, 5)],
+            ],
+        };
+    }
     match kind {
         SectionKind::Cadenza | SectionKind::Outro => &[
             &[(0.0, 4.0, 0)],
@@ -2316,10 +2405,12 @@ fn bass_patterns(kind: SectionKind) -> &'static [&'static [(f64, f64, u8)]] {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn arrange_arpeggios(
     song: &mut Song,
     section: &DescribedSection,
     start_beat: f64,
+    beats_per_bar: f64,
     spans: &[ChordSpan],
     voicings: &[Vec<u8>],
     voices: &[&Voice],
@@ -2353,10 +2444,17 @@ fn arrange_arpeggios(
             if tones.len() < 2 {
                 continue;
             }
-            let step = match section.kind {
-                SectionKind::Cadenza | SectionKind::Bridge => 0.25,
-                SectionKind::Exposition => 1.0,
-                _ => 0.5,
+            let step = if beats_per_bar <= 3.5 {
+                match section.kind {
+                    SectionKind::Cadenza | SectionKind::Bridge => 0.25,
+                    _ => 0.5,
+                }
+            } else {
+                match section.kind {
+                    SectionKind::Cadenza | SectionKind::Bridge => 0.25,
+                    SectionKind::Exposition => 1.0,
+                    _ => 0.5,
+                }
             };
             let count = (((span.end - span.start) / step).floor() as usize).max(1);
             let style = (span_index + voice_index) % 4;
@@ -2642,7 +2740,7 @@ fn generate_melody_motif(
     mode: &str,
     rng: &mut Rng,
 ) -> Vec<MelodyNote> {
-    let cells = melody_cells(section.kind);
+    let cells = melody_cells(section.kind, beats_per_bar <= 3.5);
     if cells.is_empty() {
         return Vec::new();
     }
@@ -2686,7 +2784,39 @@ fn generate_melody_motif(
     notes
 }
 
-fn melody_cells(kind: SectionKind) -> &'static [&'static [(f64, f64)]] {
+fn melody_cells(kind: SectionKind, waltz: bool) -> &'static [&'static [(f64, f64)]] {
+    if waltz {
+        return match kind {
+            SectionKind::Cadenza => &[],
+            SectionKind::Exposition => &[
+                &[(0.0, 1.0), (1.0, 1.0), (2.0, 1.0)],
+                &[(0.0, 1.5), (1.5, 0.5), (2.0, 1.0)],
+                &[(0.0, 0.5), (0.5, 0.5), (1.0, 1.0), (2.0, 1.0)],
+            ],
+            SectionKind::Theme
+            | SectionKind::Reprise
+            | SectionKind::Verse
+            | SectionKind::Chorus => &[
+                &[(0.0, 1.0), (1.0, 0.5), (1.5, 0.5), (2.0, 1.0)],
+                &[(0.0, 1.5), (1.5, 0.5), (2.0, 1.0)],
+                &[(0.0, 0.5), (0.5, 1.0), (1.5, 0.5), (2.0, 1.0)],
+                &[(0.0, 1.0), (1.0, 1.0), (2.0, 0.5), (2.5, 0.5)],
+            ],
+            SectionKind::Bridge => &[
+                &[(0.0, 0.5), (0.5, 0.5), (1.0, 0.5), (1.5, 0.5), (2.0, 1.0)],
+                &[(0.0, 1.0), (1.0, 1.0), (2.0, 1.0)],
+            ],
+            SectionKind::Climax => &[
+                &[(0.0, 1.0), (1.0, 1.0), (2.0, 1.0)],
+                &[(0.0, 1.5), (1.5, 1.5)],
+            ],
+            SectionKind::Outro => &[&[(0.0, 1.5), (1.5, 1.5)]],
+            _ => &[
+                &[(0.0, 1.0), (1.0, 0.5), (1.5, 0.5), (2.0, 1.0)],
+                &[(0.0, 1.5), (1.5, 1.5)],
+            ],
+        };
+    }
     match kind {
         SectionKind::Cadenza => &[],
         SectionKind::Exposition => &[
@@ -2828,13 +2958,26 @@ fn arrange_percussion(
             }
         }
         if kit {
-            add(song, 0.0, 36, velocity);
-            add(song, 2.0, 36, velocity.saturating_sub(8));
-            add(song, 1.0, 38, velocity.saturating_sub(12));
-            add(song, 3.0, 38, velocity.saturating_sub(10));
-            let steps = (beats_per_bar * 2.0) as u32;
-            for step in 0..steps {
-                add(song, step as f64 * 0.5, 42, velocity.saturating_sub(24));
+            if beats_per_bar <= 3.5 {
+                // Light waltz kit: bass drum on one, snare on two and three.
+                add(song, 0.0, 36, velocity);
+                add(song, 1.0, 38, velocity.saturating_sub(14));
+                add(song, 2.0, 38, velocity.saturating_sub(12));
+                for beat in 0..3 {
+                    add(song, beat as f64, 42, velocity.saturating_sub(26));
+                }
+                if bar % 16 == 0 {
+                    add(song, 0.0, 49, velocity.saturating_sub(22));
+                }
+            } else {
+                add(song, 0.0, 36, velocity);
+                add(song, 2.0, 36, velocity.saturating_sub(8));
+                add(song, 1.0, 38, velocity.saturating_sub(12));
+                add(song, 3.0, 38, velocity.saturating_sub(10));
+                let steps = (beats_per_bar * 2.0) as u32;
+                for step in 0..steps {
+                    add(song, step as f64 * 0.5, 42, velocity.saturating_sub(24));
+                }
             }
         }
     }
@@ -2875,7 +3018,7 @@ fn arrange_timpani(
     };
     for (span_index, span) in spans.iter().enumerate() {
         let root = span.chord.bass_pitch(2);
-        let fifth = (root as i32 + 7).clamp(0, 127) as u8;
+        let fifth = chord_fifth_pitch(&span.chord, root);
         let velocity = (82.0 + section.energy * 20.0).clamp(70.0, 115.0) as u8;
         song.notes.push(Note {
             start: span.start,
@@ -2940,6 +3083,16 @@ mod tests {
         assert!((a.song.bpm - 140.0).abs() < 0.01);
         assert!(a.song.notes.len() > 80, "{} notes", a.song.notes.len());
         assert!(a.song.bars() >= 15.9);
+    }
+
+    #[test]
+    fn bright_regal_waltz_is_not_dark() {
+        assert_eq!(
+            Mood::from_prompt(
+                "Unlike Book of Spells' dark Dorian tension, this is bright, regal and pastoral."
+            ),
+            Mood::Triumphant
+        );
     }
 
     #[test]
@@ -3059,6 +3212,44 @@ Section B: Chorus (4 bars). Chords: bVI – bVII – i.";
         assert_eq!(
             progression.iter().map(Chord::display).collect::<Vec<_>>(),
             vec!["F", "G", "Am"]
+        );
+    }
+
+    #[test]
+    fn piano_solo_uses_the_secondary_progression() {
+        let text = "Splendour is a waltz in G major at 120 bpm in 3/4.
+Chords: G – D/F# – Em7 – Cadd9 | Am7 – D7sus4 – D7 – G.
+Roman: I – V6 – vi7 – IVadd9 | ii7 – V7sus4 – V7 – I.
+Bridge: Em – Bm/D – Cmaj7 – G/B | Am7 – D – G.
+Bridge Roman: vi – iii6 – IVmaj7 – I6 | ii7 – V – I.
+Section A: Harp Intro (8 bars). Harp and slow strings.
+Section C: Piano Solo & Bell Interlude (8 bars). Piano, tubular bells and sci-fi pad.";
+        let description = crate::description::analyze(text);
+        assert_eq!(
+            description.progressions.len(),
+            2,
+            "{:?}",
+            description.progressions
+        );
+        let solo = description
+            .sections
+            .iter()
+            .find(|section| section.name.contains("Piano Solo"))
+            .unwrap();
+        assert_eq!(
+            choose_progression(solo, &description, "G major", "major")
+                .iter()
+                .map(Chord::display)
+                .collect::<Vec<_>>(),
+            vec!["Em", "Bm/D", "Cmaj7", "G/B", "Am7", "D", "G"]
+        );
+        let intro = &description.sections[0];
+        assert_eq!(
+            choose_progression(intro, &description, "G major", "major")
+                .iter()
+                .map(Chord::display)
+                .collect::<Vec<_>>(),
+            vec!["G", "D/F#", "Em7", "Cadd9", "Am7", "D7sus4", "D7", "G"]
         );
     }
 
