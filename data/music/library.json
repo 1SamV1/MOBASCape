@@ -2,6 +2,73 @@
   "version": 1,
   "songs": [
     {
+      "id": "autumn_voyage",
+      "title": "Autumn Voyage",
+      "category": "osrs",
+      "bank": "osrs",
+      "kind": "midi",
+      "midi": "data/music/midi/autumn_voyage.mid",
+      "audio": ".cache/music/audio/autumn_voyage.wav",
+      "source": null,
+      "bpm": 120.0,
+      "key": "E minor",
+      "duration": 136.35002267573697,
+      "tags": [
+        "triumphant",
+        "minor",
+        "osrs",
+        "loop",
+        "long-form",
+        "arch-form",
+        "modulation",
+        "roman-numerals",
+        "pizzicato strings",
+        "strings",
+        "new age pad",
+        "reverse cymbal",
+        "slow strings",
+        "choir aahs",
+        "taiko drum",
+        "drum kit"
+      ],
+      "prompt": "Autumn Voyage is a 68-bar Baroque-inspired pastoral piece in 4/4 time at 120 BPM. Composed by Ian Taylor for the March 15, 2004 RuneScape 2 launch, it is one of the first tracks players hear upon stepping outside Lumbridge Castle.\n\n1. Metadata & Technical Specs\n\n• Total Measures. 68 bars (274 beats across 2 minutes and 17 seconds, including the 4-bar intro vamp)\n• Tempo. 120 BPM (0.5 seconds per beat; 2.0 seconds per measure)\n• Time Signature. 4/4\n• Cache ID / Track #. Cache ID 2 | Track #18\n• Unlock Location. Lumbridge (eastern farm / cow field north-east of the castle; unlocked automatically on arrival)\n\n2. Key Signature & Harmonic Profile\n\n• Primary Keys. Opens in E Minor (1 sharp: F♯), then executes a direct major-third downward modulation to C Minor (3 flats: B♭, E♭, A♭) halfway through before returning to E Minor for the loop.\n• Harmonic Feel. Bittersweet, nostalgic, and distinctly Baroque. It uses a descending circle-of-fifths sequence paired with a sustained tonic pedal in the intro/outro, evoking a sense of embarking on a journey.\n\nCore Chord Progressions\n\n• Intro Pedal Vamp (4 bars).\n\t• Chords. Em – Em(add9)/E – Em6/E – Em (melody steps down E -> D -> C -> B over a low E bass pedal)\n• First Half / E Minor Section (32 bars).\n\t• Chords. Em – B7/D♯ – Em – Am | D – G – C – B7\n\t• Roman Numerals. i – V65 – i – iv | ♭VII – ♭III – ♭VI – V7\n• Second Half / C Minor Modulation (32 bars).\n\t• Chords. Cm – G7/B – Cm – Fm | B♭ – E♭ – A♭ – G7\n\t• Roman Numerals. i – V65 – i – iv | ♭VII – ♭III – ♭VI – V7\n\n3. Structural Architecture (Binary Modulating Form: A – B)\n\nUnlike the arch forms of Book of Spells or Splendour, Autumn Voyage uses a clean two-part modulating structure (A in E Minor -> B in C Minor):\n• Intro: Pedal Ostinato (4 bars | 0:00–0:08). Orchestral Harp establishes the pulse with an open-voiced E minor arpeggio pattern (E - G - B - E) while the top voice walks down chromatically/diatonically over the pedal.\n• Section A1: Primary Theme in E Minor (16 bars | 0:08–0:40). String Ensemble 2 (Slow Strings) and Choir Aahs carry the sweeping, lyrical main melody over harp arpeggios and Pizzicato Strings.\n• Section A2: Counter-Melody & Brass Lift (16 bars | 0:40–1:12). Trumpet enters with a noble, sustained counter-melody layered over Pad 1 (New Age) and Taiko Drum swells, building momentum toward the midpoint cadence.\n• Section B1: Key Change to C Minor (16 bars | 1:12–1:44). Following a Reverse Cymbal swell, the entire arrangement drops down a major third into C Minor. The main melody repeats in this darker, warmer register with fuller string and choir backing.\n• Section B2: Climax & Loop Turnaround (16 bars | 1:44–2:17). Standard Drum Kit light percussion and FX 8 (Sci-Fi) shimmer enter for the final statement before resolving on G7 -> B7 to seamlessly restart the E Minor harp intro.\n\n4. Melody Transcriptions (Letter Notation & Guitar/MIDI Tab)\n\n(Note: Rhythm values are shown in parentheses: q = quarter note, h = half note, h. = dotted half note, w = whole note, 8 = eighth note.)\n\nA. Intro Harp Ostinato (E Minor | Bars 1–4)\n\nThe iconic opening figure alternates a low root/fifth pluck with a descending top melody (E5 -> D5 -> C5 -> B4):\ntext\nBar 1 (Em):     E3(8) B3(8) G4(8) E5(q.)  B3(8) G4(8)\nBar 2 (Em/D):   E3(8) B3(8) G4(8) D5(q.)  B3(8) G4(8)\nBar 3 (Em/C):   E3(8) B3(8) G4(8) C5(q.)  B3(8) G4(8)\nBar 4 (Em/B):   E3(8) B3(8) G4(8) B4(h.)\nUse code with caution.\n\nB. Main Theme — Section A (E Minor | Bars 5–12)\n\nStarts on beat 4 pickup (B4 - E5) into the sweeping string/choir melody:\ntext\nPickup:  B4(8) E5(8)\nBar 5:   G5(h.)        F#5(8) E5(8)   [over Em]\nBar 6:   F#5(h)        B4(h)          [over B7]\nBar 7:   E5(h.)        F#5(8) G5(8)   [over Em]\nBar 8:   A5(h)         G5(8) F#5(8)   [over Am]\nBar 9:   G5(q) F#5(q)  E5(q) D5(q)    [over D -> G]\nBar 10:  E5(h)         C5(h)          [over C]\nBar 11:  B4(w)                        [over B7]\nBar 12:  (hold B4 - h.) B4(8) E5(8)   [repeats phrase]\nUse code with caution.\n\nC. Modulated Theme — Section B (C Minor | Bars 37–44)\n\nExact intervallic transposition down a major third into C Minor:\ntext\nPickup:  G4(8) C5(8)\nBar 37:  Eb5(h.)       D5(8) C5(8)    [over Cm]\nBar 38:  D5(h)         G4(h)          [over G7]\nBar 39:  C5(h.)        D5(8) Eb5(8)   [over Cm]\nBar 40:  F5(h)         Eb5(8) D5(8)   [over Fm]\nBar 41:  Eb5(q) D5(q)  C5(q) Bb4(q)   [over Bb -> Eb]\nBar 42:  C5(h)         Ab4(h)         [over Ab]\nBar 43:  G4(w)                        [over G7]\nBar 44:  (hold G4 - h.) G4(8) C5(8)   [repeats phrase]\nUse code with caution.\n\n5. General MIDI Orchestration (10 Channels)\n\nAccording to the OSRS Wiki, Autumn Voyage uses 10 General MIDI patches:\n\nMusical Role\tGeneral MIDI Patches\tCompositional Function\nLead & Counter-Melody\tString Ensemble 2 (Slow Strings), Choir Aahs, Trumpet\tCarries the lyrical theme and noble brass counter-lines.\nArpeggios & Pulse\tOrchestral Harp, Pizzicato Strings\tDrives the constant eighth-note Baroque accompaniment.\nAtmospheric Pads\tPad 1 (New Age), FX 8 (Sci-Fi)\tAdds early-2000s warmth and transition shimmer.\nPercussion & Swells\tStandard Drum Kit, Taiko Drum, Reverse Cymbal\tPunctuates the key modulation and phrase climaxes.",
+      "seed": 18,
+      "loops": true,
+      "sections": [
+        {
+          "name": "Intro - Pedal Ostinato",
+          "start": 0.0,
+          "end": 16.0,
+          "intensity": 0.45
+        },
+        {
+          "name": "A1 - Primary Theme in E Minor",
+          "start": 16.0,
+          "end": 80.0,
+          "intensity": 0.72
+        },
+        {
+          "name": "A2 - Counter-Melody & Brass Lift",
+          "start": 80.0,
+          "end": 144.0,
+          "intensity": 0.77000004
+        },
+        {
+          "name": "B1 - Key Change to C Minor",
+          "start": 144.0,
+          "end": 208.0,
+          "intensity": 0.78000003
+        },
+        {
+          "name": "B2 - Climax & Loop Turnaround",
+          "start": 208.0,
+          "end": 272.0,
+          "intensity": 1.0
+        }
+      ],
+      "created": 1796528423
+    },
+    {
       "id": "splendour",
       "title": "Splendour",
       "category": "osrs",
