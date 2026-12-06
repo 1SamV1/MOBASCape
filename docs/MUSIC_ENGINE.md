@@ -86,6 +86,11 @@ dark OSRS-styled studio with:
   SoundFont. Picking a different bank re-renders the same MIDI and starts
   playback without moving or changing any notes; missing registry banks stay
   visible but disabled;
+- the **Parts** inspector assigns a General MIDI program to each channel
+  independently. Choosing an instrument re-renders that part with the new
+  sound while preserving every note's pitch, start, length, velocity and bank;
+  the percussion channel stays a GM drum kit. If a channel contains mixed
+  programs, the row shows `mixed programs` and picking one unifies the part;
 - delete a song from the library or inspector, with a confirmation dialog and
   an optional "also delete MIDI and WAV" checkbox;
 - cache track browsing/import and SoundFont status;

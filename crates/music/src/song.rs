@@ -231,6 +231,23 @@ impl Song {
         });
     }
 
+    /// Replace the GM program used by every melodic note on `channel`.
+    /// Pitch, timing, velocity and bank are untouched. Returns the number of
+    /// notes changed; the percussion channel is ignored.
+    pub fn set_channel_program(&mut self, channel: u8, program: u8) -> usize {
+        if channel == 9 {
+            return 0;
+        }
+        let mut changed = 0;
+        for note in &mut self.notes {
+            if note.channel == channel && !note.percussion {
+                note.program = program;
+                changed += 1;
+            }
+        }
+        changed
+    }
+
     pub fn transpose(&mut self, semitones: i32) {
         for note in &mut self.notes {
             note.key = (note.key as i32 + semitones).clamp(0, 127) as u8;
@@ -996,6 +1013,46 @@ mod tests {
                 .iter()
                 .any(|change| (change.beat - 64.0).abs() < 0.01 && change.key == "C minor")
         );
+    }
+
+    #[test]
+    fn channel_program_change_preserves_note_placement() {
+        let mut song = tiny();
+        let before: Vec<_> = song
+            .notes
+            .iter()
+            .map(|note| {
+                (
+                    note.start,
+                    note.duration,
+                    note.key,
+                    note.velocity,
+                    note.channel,
+                    note.bank,
+                )
+            })
+            .collect();
+        assert_eq!(song.set_channel_program(0, 6), 2);
+        assert!(song.notes.iter().all(|note| note.program == 6));
+        let after: Vec<_> = song
+            .notes
+            .iter()
+            .map(|note| {
+                (
+                    note.start,
+                    note.duration,
+                    note.key,
+                    note.velocity,
+                    note.channel,
+                    note.bank,
+                )
+            })
+            .collect();
+        assert_eq!(before, after);
+        assert_eq!(song.set_channel_program(9, 6), 0);
+        let parsed = Song::from_midi(&song.to_midi().unwrap()).unwrap();
+        assert_eq!(parsed.notes.len(), 2);
+        assert!(parsed.notes.iter().all(|note| note.program == 6));
     }
 
     #[test]

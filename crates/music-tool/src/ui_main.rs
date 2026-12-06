@@ -7,6 +7,7 @@
 
 #![recursion_limit = "512"]
 
+use std::collections::BTreeMap;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -21,6 +22,7 @@ use rift_music::compose::{ComposeOptions, PromptAnalysis};
 use rift_music::library::SongEntry;
 use rift_music::song::{Note, Song};
 use rift_music::soundfont::BankStatus;
+use rift_music::{GmFamily, program_name};
 use rodio::{Decoder, Sink};
 
 #[allow(dead_code)]
@@ -864,6 +866,33 @@ impl Studio {
         self.start_render(true);
     }
 
+    /// Swap the GM instrument for one channel, save the MIDI and audition the
+    /// result. Note starts, durations, pitches and velocities are untouched.
+    fn set_part_program(&mut self, channel: u8, program: u8) {
+        if self.render_rx.is_some() || self.compose_rx.is_some() {
+            self.info("Wait for the current render or compose to finish.");
+            return;
+        }
+        self.push_undo();
+        let Some(song) = self.song.as_mut() else {
+            return;
+        };
+        let changed = song.set_channel_program(channel, program);
+        if changed == 0 {
+            return;
+        }
+        self.dirty = true;
+        self.part_channel = channel;
+        self.part_program = program;
+        self.info(format!(
+            "Part ch{channel} -> {} ({changed} notes, placement unchanged)",
+            program_name(program)
+        ));
+        if self.save_all() {
+            self.render_and_play();
+        }
+    }
+
     fn transpose(&mut self, semitones: i32) {
         let Some(id) = self.selected.clone() else {
             return;
@@ -1326,19 +1355,103 @@ impl Studio {
                     );
                 }
                 ui.separator();
+                let mut part_change = None;
                 if let Some(song) = self.song.as_ref() {
                     ui.label(RichText::new("Parts").size(11.0).color(GOLD));
-                    let analysis = song.analyze();
-                    for part in analysis.parts {
-                        ui.label(
-                            RichText::new(format!(
-                                "{}  ch{}  prog{}  {} notes",
-                                part.category, part.channel, part.program, part.notes
-                            ))
-                            .size(10.0)
-                            .color(MUTED),
-                        );
+                    ui.label(
+                        RichText::new(
+                            "Pick a GM instrument to swap this part's sound. Pitch, timing and velocity stay fixed.",
+                        )
+                        .size(9.0)
+                        .color(MUTED),
+                    );
+                    let mut parts: BTreeMap<(u8, bool), (u8, usize, bool)> = BTreeMap::new();
+                    for note in &song.notes {
+                        let percussion = note.percussion || note.channel == 9;
+                        let entry = parts
+                            .entry((note.channel, percussion))
+                            .or_insert((note.program, 0, false));
+                        if entry.1 > 0 && entry.0 != note.program {
+                            entry.2 = true;
+                        }
+                        if entry.1 == 0 {
+                            entry.0 = note.program;
+                        }
+                        entry.1 += 1;
                     }
+                    let ready = self.render_rx.is_none() && self.compose_rx.is_none();
+                    for ((channel, percussion), (program, notes, mixed)) in parts {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("ch{:02}", channel))
+                                    .size(10.0)
+                                    .color(GOLD),
+                            );
+                            if percussion {
+                                ui.label(
+                                    RichText::new(format!("GM drum kit · {notes} notes"))
+                                        .size(9.0)
+                                        .color(MUTED),
+                                );
+                            } else {
+                                let mut selected = program;
+                                let mut picked = false;
+                                let selected_text = if mixed {
+                                    "mixed programs".to_string()
+                                } else {
+                                    format!("{:03} {}", program, program_name(program))
+                                };
+                                ui.add_enabled_ui(ready, |ui| {
+                                    egui::ComboBox::from_id_salt(("part_program", channel))
+                                        .selected_text(selected_text)
+                                        .width(152.0)
+                                        .show_ui(ui, |ui| {
+                                            egui::ScrollArea::vertical()
+                                                .id_salt(("part_program_scroll", channel))
+                                                .max_height(260.0)
+                                                .show(ui, |ui| {
+                                                    for candidate in 0..=127u8 {
+                                                        if candidate % 8 == 0 {
+                                                            ui.label(
+                                                                RichText::new(
+                                                                    GmFamily::from_program(candidate)
+                                                                        .name(),
+                                                                )
+                                                                .size(9.0)
+                                                                .strong()
+                                                                .color(MUTED),
+                                                            );
+                                                        }
+                                                        if ui
+                                                            .selectable_value(
+                                                                &mut selected,
+                                                                candidate,
+                                                                format!(
+                                                                    "{:03}  {}",
+                                                                    candidate,
+                                                                    program_name(candidate)
+                                                                ),
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            picked = true;
+                                                        }
+                                                    }
+                                                });
+                                        });
+                                });
+                                ui.label(
+                                    RichText::new(format!("{notes} notes")).size(9.0).color(MUTED),
+                                );
+                                if picked && (selected != program || mixed) {
+                                    part_change = Some((channel, selected));
+                                }
+                            }
+                        });
+                    }
+                }
+                if let Some((channel, program)) = part_change {
+                    self.set_part_program(channel, program);
                 }
                 ui.separator();
                 if ui

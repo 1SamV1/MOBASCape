@@ -25,7 +25,9 @@ pub mod soundfont;
 pub mod theory;
 
 pub use audio::{AudioClip, AudioStats};
-pub use classify::{GmFamily, Timbre, category_for_program, family_for_program};
+pub use classify::{
+    GM_PROGRAMS, GmFamily, Timbre, category_for_program, family_for_program, program_name,
+};
 pub use compose::{ComposeOptions, Composed, PromptAnalysis, analyze_prompt, compose};
 pub use description::{Description, NotatedNote, NotatedTheme, analyze as analyze_description};
 pub use error::{Error, Result};
