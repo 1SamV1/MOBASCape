@@ -794,10 +794,22 @@ fn key_name_from_signature(sharps: i8, minor: bool) -> Option<String> {
 
 fn key_signature(text: &str) -> Option<(i8, bool)> {
     let (root, mode) = split_key(text)?;
-    let major = mode == "major";
+    // MIDI key signatures only encode the accidentals and a major/minor
+    // flag, not a mode. Use the major scale that shares the mode's pitch
+    // classes: G Dorian -> F major (one flat), D Dorian -> C major (no
+    // accidentals), not G minor/D minor.
+    let major_root = match mode {
+        "major" => root,
+        "minor" | "harmonic minor" => (root + 3).rem_euclid(12),
+        "dorian" => (root + 10).rem_euclid(12),
+        "phrygian" => (root + 8).rem_euclid(12),
+        "lydian" => (root + 7).rem_euclid(12),
+        "mixolydian" => (root + 5).rem_euclid(12),
+        "locrian" => (root + 1).rem_euclid(12),
+        _ => root,
+    };
     // Circle of fifths: C=0, G=1, D=2, A=3, E=4, B=5, F#=6, C#=7,
     // F=-1, Bb=-2, Eb=-3, Ab=-4, Db=-5, Gb=-6, Cb=-7.
-    let major_root = if major { root } else { (root + 3) % 12 };
     let sharps = match major_root {
         0 => 0,
         7 => 1,
@@ -813,7 +825,8 @@ fn key_signature(text: &str) -> Option<(i8, bool)> {
         8 => -4,
         _ => 0,
     };
-    Some((sharps, !major))
+    let minor = matches!(mode, "minor" | "harmonic minor");
+    Some((sharps, minor))
 }
 
 #[cfg(test)]
@@ -870,6 +883,17 @@ mod tests {
         let parsed = Song::from_midi(&song.to_midi().unwrap()).unwrap();
         assert!((parsed.bpm - 90.0).abs() < 0.1);
         assert_eq!(parsed.time_signature, song.time_signature);
+    }
+
+    #[test]
+    fn key_signatures_follow_the_mode() {
+        assert_eq!(key_signature("G dorian"), Some((-1, false)));
+        assert_eq!(key_signature("D dorian"), Some((0, false)));
+        assert_eq!(key_signature("E phrygian"), Some((0, false)));
+        assert_eq!(key_signature("G mixolydian"), Some((0, false)));
+        assert_eq!(key_signature("A minor"), Some((0, true)));
+        assert_eq!(key_signature("G harmonic minor"), Some((-2, true)));
+        assert_eq!(key_signature("F# major"), Some((6, false)));
     }
 
     #[test]
