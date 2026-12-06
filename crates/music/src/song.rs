@@ -356,7 +356,10 @@ impl Song {
             ),
         ));
         let mut tempo_events = self.tempo_changes.clone();
-        if tempo_events.is_empty() {
+        // A ritardando later in the piece must not hide the opening tempo.
+        // MIDI defaults to 120 BPM, so always write beat 0 unless the tempo map
+        // already starts with an explicit change there.
+        if tempo_events.first().is_none_or(|change| change.beat > 0.0) {
             tempo_events.push(TempoChange {
                 beat: 0.0,
                 bpm: self.bpm,
@@ -946,6 +949,24 @@ mod tests {
         let parsed = Song::from_midi(&song.to_midi().unwrap()).unwrap();
         assert!((parsed.bpm - 90.0).abs() < 0.1);
         assert_eq!(parsed.time_signature, song.time_signature);
+    }
+
+    #[test]
+    fn a_late_tempo_change_does_not_hide_the_opening_tempo() {
+        let mut song = tiny();
+        song.bpm = 135.0;
+        song.tempo_changes.push(TempoChange {
+            beat: 12.0,
+            bpm: 120.0,
+        });
+        let parsed = Song::from_midi(&song.to_midi().unwrap()).unwrap();
+        assert!((parsed.bpm - 135.0).abs() < 0.1, "{}", parsed.bpm);
+        assert!(
+            parsed
+                .tempo_changes
+                .iter()
+                .any(|change| (change.beat - 12.0).abs() < 0.01)
+        );
     }
 
     #[test]

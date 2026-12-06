@@ -243,20 +243,37 @@ The long-form arranger uses the section map instead of a fixed pop layout:
 - a named piano solo/interlude can select the secondary progression from the
   text (for example the relative-minor bridge), while progressions are
   deduplicated by harmonic identity rather than spelling;
-- sections can declare a new key (`Section B1: Key Change to C Minor`); the
-  arranger uses that key's progression and writes a MIDI key-signature change
-  at the section boundary. A looping modulating piece can end with the
-  dominant of the opening key for a seamless restart;
+- sections can declare a new key (`Section B1: Key Change to C Minor`); prose
+  such as `Modulates to E-flat Major` and `Returns to C Minor` also sets the
+  section key. The arranger uses that key's progression and writes a MIDI
+  key-signature change at the section boundary. A rondo that returns home is
+  not dragged back into its middle key by the global midpoint rule. A looping
+  modulating piece can end with the dominant of the opening key for a seamless
+  restart;
 - a global key paragraph can declare a modulation plan, for example
   "opens in E minor, then a major-third downward modulation to C minor
   halfway through before returning to E minor for the loop". The parser
   assigns section keys around the midpoint (or from an explicitly named
   section), writes the key signatures, and adds the return-to-loop key;
-- letter-notation and tab blocks are ignored for structure and instrument
-  detection; the engine writes an original melody in the section's key and
-  harmony rather than copying the transcription;
+- letter-notation blocks (`Bar 1 (Cm): C5(q) G4(8) ...`) are parsed into
+  themes with their exact pitches, rhythms and bar-labelled chords. A theme
+  labelled `A` is reused by `A'` and `A''`; a counterpoint reprise puts it on
+  slow strings/choir above the harpsichord, and a final statement gives it to
+  the full ensemble. Untranscribed sections still use the generated melody.
+  Notation and tab blocks remain excluded from structural and instrument
+  detection so they cannot create phantom sections or patches;
+- sustained beds and arpeggios omit chord tones that would sit a minor second
+  or a non-dominant tritone against an active notated melody note. The
+  functional V7 third/seventh tritone is kept;
+- a final section that does not divide evenly into theme phrases ends with a
+  held tonic cadence. An explicit `ritardando` / `outro cadence` writes a
+  tempo map over the last two bars; the opening tempo is always written at
+  beat 0 so MIDI players do not fall back to 120 BPM;
 - synth bass, atmosphere/sci-fi FX, orchestral harp and sustained violins are
-  mapped to their General MIDI programs (39, 99, 103, 46 and 40);
+  mapped to their General MIDI programs (39, 99, 103, 46 and 40), alongside
+  harpsichord (6), nylon guitar (24), vibraphone (11), sitar (104),
+  String Ensemble 2 / slow strings (49), Pad 4 choir (91) and acoustic bass
+  (32);
 - wind leads (flute, oboe, clarinet, recorder) sit an octave lower than the
   bright bell register and are velocity-capped, so they blend with the strings
   instead of overpowering them;
@@ -435,9 +452,11 @@ cargo test -p rift-music-tool
 cargo test -p rift-client music::
 ```
 
-Tests cover MIDI round-trips, tempo maps, transposition, quantization,
-deterministic composition, long-form section/chord/instrument analysis, roman
-numerals and borrowed harmony, WAV I/O, library/OST edits, MCP initialization,
+Tests cover MIDI round-trips, tempo maps (including a late ritardando that must
+not hide the opening tempo), transposition, quantization, deterministic
+composition, long-form section/chord/instrument analysis, notated themes and
+rondo key changes, melody-aware harmony, roman numerals and borrowed harmony,
+WAV I/O, library/OST edits, MCP initialization,
 SoundFont registry defaults, and the client's custom-file pick parsing. SF2
 rendering itself is exercised manually when a bank is installed; no Jagex asset
 is required in CI.

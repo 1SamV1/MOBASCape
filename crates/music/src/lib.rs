@@ -27,7 +27,7 @@ pub mod theory;
 pub use audio::{AudioClip, AudioStats};
 pub use classify::{GmFamily, Timbre, category_for_program, family_for_program};
 pub use compose::{ComposeOptions, Composed, PromptAnalysis, analyze_prompt, compose};
-pub use description::{Description, analyze as analyze_description};
+pub use description::{Description, NotatedNote, NotatedTheme, analyze as analyze_description};
 pub use error::{Error, Result};
 pub use library::{Library, SongEntry, default_library_path, slugify};
 pub use song::{Analysis, KeyChange, Note, Section, Song, TempoChange, TimeSignature};

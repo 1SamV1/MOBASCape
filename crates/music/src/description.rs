@@ -182,6 +182,48 @@ impl Modulation {
     }
 }
 
+/// One note from a letter-notation theme, in quarter-note beats relative to
+/// the start of its phrase.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NotatedNote {
+    pub start: f64,
+    pub duration: f64,
+    /// MIDI key number.
+    pub key: u8,
+}
+
+/// A theme transcribed in the programme note, such as Baroque's A and B
+/// themes. `start` values in `notes` are relative to the phrase, and `chords`
+/// follows the bar labels written on the notation lines.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NotatedTheme {
+    /// Normalised section label, e.g. `A` for `A`, `A'` and `A''`.
+    pub section: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub key: Option<String>,
+    #[serde(default)]
+    pub bars: u32,
+    #[serde(default)]
+    pub notes: Vec<NotatedNote>,
+    /// One chord per bar where the transcription names one.
+    #[serde(default)]
+    pub chords: Vec<Chord>,
+}
+
+impl NotatedTheme {
+    /// Section labels are matched without primes so a reprise can reuse the
+    /// exposition theme.
+    pub fn label_key(label: &str) -> String {
+        label
+            .trim()
+            .trim_end_matches(['\'', '’', '′'])
+            .trim()
+            .to_ascii_uppercase()
+    }
+}
+
 /// Everything the description parser could understand.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Description {
@@ -195,6 +237,9 @@ pub struct Description {
     pub bars: Option<u32>,
     #[serde(default)]
     pub modulation: Option<Modulation>,
+    /// Themes written out in letter notation, if any.
+    #[serde(default)]
+    pub themes: Vec<NotatedTheme>,
     pub sections: Vec<DescribedSection>,
     /// Strongest progression found anywhere in the text.
     pub chords: Vec<Chord>,
@@ -216,6 +261,8 @@ pub struct PromptAnalysis {
     pub sections: usize,
     #[serde(default)]
     pub modulation: Option<String>,
+    #[serde(default)]
+    pub themes: usize,
     pub instruments: Vec<String>,
     pub chords: Vec<String>,
     pub loops: bool,
@@ -257,6 +304,12 @@ impl Description {
     }
 
     pub fn analysis(&self) -> PromptAnalysis {
+        let chords = self
+            .themes
+            .first()
+            .map(|theme| theme.chords.as_slice())
+            .filter(|chords| !chords.is_empty())
+            .unwrap_or(&self.chords);
         PromptAnalysis {
             title: self.title.clone(),
             bpm: self.bpm,
@@ -265,12 +318,13 @@ impl Description {
             duration_seconds: self.estimated_seconds(),
             sections: self.sections.len(),
             modulation: self.modulation.as_ref().map(Modulation::summary),
+            themes: self.themes.len(),
             instruments: self
                 .instruments
                 .iter()
                 .map(|instrument| instrument.name.clone())
                 .collect(),
-            chords: self.chords.iter().map(|chord| chord.display()).collect(),
+            chords: chords.iter().map(|chord| chord.display()).collect(),
             loops: self.loops,
             summary: self.summary.clone(),
         }
@@ -296,11 +350,20 @@ impl Description {
         if !self.sections.is_empty() {
             parts.push(format!("{} sections", self.sections.len()));
         }
+        if !self.themes.is_empty() {
+            parts.push(format!("{} notated themes", self.themes.len()));
+        }
         if !self.instruments.is_empty() {
             parts.push(format!("{} instruments", self.instruments.len()));
         }
-        if !self.chords.is_empty() {
-            let names: Vec<String> = self.chords.iter().take(6).map(Chord::display).collect();
+        let chords = self
+            .themes
+            .first()
+            .map(|theme| theme.chords.as_slice())
+            .filter(|chords| !chords.is_empty())
+            .unwrap_or(&self.chords);
+        if !chords.is_empty() {
+            let names: Vec<String> = chords.iter().take(6).map(Chord::display).collect();
             parts.push(format!("chords {}", names.join(" · ")));
         }
         self.summary = parts.join(" · ");
@@ -394,6 +457,20 @@ fn assign_modulation_keys(sections: &mut [DescribedSection], modulation: &Modula
     if sections.is_empty() {
         return;
     }
+    // If a section names its own key, that key is authoritative. Inheritance
+    // later fills the gaps, so a rondo that returns to the home key (Baroque:
+    // C minor -> E-flat major -> C minor) is not dragged back into the middle
+    // key by the global midpoint rule.
+    if sections.iter().any(|section| section.key.is_some()) {
+        if let Some(last) = sections.last_mut()
+            && last.key.is_none()
+            && matches!(last.kind, SectionKind::Outro | SectionKind::Cadenza)
+            && let Some(return_to) = &modulation.return_to
+        {
+            last.key = Some(return_to.clone());
+        }
+        return;
+    }
     // If the text names the new key on a section (Autumn Voyage's B1), use
     // that as the modulation anchor. Otherwise place it at the midpoint.
     let explicit_target = sections.iter().position(|section| {
@@ -438,6 +515,219 @@ fn assign_modulation_keys(sections: &mut [DescribedSection], modulation: &Modula
     }
 }
 
+/// Parse the letter-notation blocks (Bar N (Chord): C5(q) ...) into themes the
+/// arranger can state literally instead of recasting the melody as scale
+/// degrees. The blocks are still stripped from structural analysis so they do
+/// not create phantom sections, chords or instruments.
+fn parse_notated_themes(text: &str) -> Vec<NotatedTheme> {
+    let mut themes = Vec::new();
+    let mut current: Option<NotatedTheme> = None;
+    let mut first_bar: Option<u32> = None;
+    let mut in_notation = false;
+    for line in text.lines() {
+        let lower = line.to_ascii_lowercase();
+        if !in_notation {
+            if lower.contains("melody transcriptions")
+                || lower.contains("letter notation")
+                || lower.contains("midi tab")
+            {
+                in_notation = true;
+            }
+            continue;
+        }
+        if lower.contains("general midi orchestration")
+            || lower.contains("orchestration (10 channels)")
+            || lower.contains("orchestration (11 channels)")
+        {
+            push_notated_theme(&mut themes, &mut current);
+            break;
+        }
+        if is_top_level_heading(line) {
+            push_notated_theme(&mut themes, &mut current);
+            break;
+        }
+        if let Some((section, name)) = notated_theme_heading(line) {
+            push_notated_theme(&mut themes, &mut current);
+            current = Some(NotatedTheme {
+                section,
+                name,
+                key: detect_key(line),
+                bars: 0,
+                notes: Vec::new(),
+                chords: Vec::new(),
+            });
+            first_bar = None;
+            continue;
+        }
+        let Some(theme) = current.as_mut() else {
+            continue;
+        };
+        let Some((bar, chord, notes)) = parse_notated_bar(line) else {
+            continue;
+        };
+        let base = *first_bar.get_or_insert(bar);
+        let bar_offset = bar.saturating_sub(base);
+        for (offset, duration, key) in notes {
+            theme.notes.push(NotatedNote {
+                start: bar_offset as f64 * 3.0 + offset,
+                duration,
+                key,
+            });
+        }
+        if let Some(chord) = chord {
+            theme.chords.push(chord);
+        }
+        theme.bars = theme.bars.max(bar_offset + 1);
+    }
+    push_notated_theme(&mut themes, &mut current);
+    for theme in &mut themes {
+        let end = theme
+            .notes
+            .iter()
+            .map(|note| note.start + note.duration)
+            .fold(0.0, f64::max);
+        let note_bars = (end / 3.0).ceil().max(1.0) as u32;
+        theme.bars = theme.bars.max(note_bars).max(1);
+        theme.notes.sort_by(|a, b| a.start.total_cmp(&b.start));
+    }
+    themes
+}
+
+fn push_notated_theme(out: &mut Vec<NotatedTheme>, current: &mut Option<NotatedTheme>) {
+    if let Some(theme) = current.take()
+        && !theme.notes.is_empty()
+    {
+        out.push(theme);
+    }
+}
+
+fn notated_theme_heading(line: &str) -> Option<(String, String)> {
+    let trimmed = line.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let index = lower.find("section ")?;
+    let prefix = trimmed[..index].trim();
+    if prefix.chars().count() > 80 {
+        return None;
+    }
+    let rest = &trimmed[index + "section ".len()..];
+    let label_end = rest
+        .char_indices()
+        .find(|(_, ch)| ch.is_whitespace() || matches!(ch, ':' | '(' | '|' | '.' | '\'' | '’'))
+        .map(|(index, _)| index)
+        .unwrap_or(rest.len());
+    let label = rest[..label_end].trim();
+    if label.is_empty() || label.chars().any(|ch| ch.is_ascii_digit()) {
+        return None;
+    }
+    let name = prefix
+        .trim_end_matches(['.', '—', '–', '-', ':', ' '])
+        .to_string();
+    Some((NotatedTheme::label_key(label), name))
+}
+
+type NotatedBar = (u32, Option<Chord>, Vec<(f64, f64, u8)>);
+
+fn parse_notated_bar(line: &str) -> Option<NotatedBar> {
+    let trimmed = line.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("bar ") {
+        return None;
+    }
+    let rest = trimmed.get(4..)?;
+    let bar: u32 = rest
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .ok()?;
+    let colon = rest.find(':')?;
+    let header = &rest[..colon];
+    let chord = header
+        .find('(')
+        .and_then(|start| {
+            header[start + 1..]
+                .find(')')
+                .map(|end| &header[start + 1..start + 1 + end])
+        })
+        .and_then(Chord::parse);
+    let mut notes = Vec::new();
+    let mut offset = 0.0;
+    for token in rest[colon + 1..].split_whitespace() {
+        let token = token.trim_matches(|ch: char| matches!(ch, '[' | ']' | ',' | ';'));
+        let Some(open) = token.find('(') else {
+            continue;
+        };
+        let Some(close) = token[open + 1..].find(')') else {
+            continue;
+        };
+        let note_text = token[..open].trim_matches(|ch: char| {
+            !ch.is_ascii_alphanumeric() && ch != '#' && ch != 'b' && ch != '♭' && ch != '♯'
+        });
+        let duration_text = &token[open + 1..open + 1 + close];
+        let Some(key) = parse_notated_pitch(note_text) else {
+            continue;
+        };
+        let Some(duration) = parse_notated_duration(duration_text) else {
+            continue;
+        };
+        notes.push((offset, duration, key));
+        offset += duration;
+    }
+    Some((bar, chord, notes))
+}
+
+fn parse_notated_pitch(text: &str) -> Option<u8> {
+    let mut chars = text.chars();
+    let letter = chars.next()?.to_ascii_uppercase();
+    let mut pc: i32 = match letter {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return None,
+    };
+    let mut rest = chars.as_str();
+    if let Some(stripped) = rest.strip_prefix('#') {
+        pc += 1;
+        rest = stripped;
+    } else if let Some(stripped) = rest.strip_prefix('♯') {
+        pc += 1;
+        rest = stripped;
+    } else if let Some(stripped) = rest.strip_prefix('b') {
+        pc -= 1;
+        rest = stripped;
+    } else if let Some(stripped) = rest.strip_prefix('♭') {
+        pc -= 1;
+        rest = stripped;
+    }
+    let octave_text: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    let octave: i32 = octave_text.parse().ok()?;
+    let midi = 12 * (octave + 1) + pc.rem_euclid(12);
+    (0..=127).contains(&midi).then_some(midi as u8)
+}
+
+fn parse_notated_duration(text: &str) -> Option<f64> {
+    let text = text.trim().to_ascii_lowercase();
+    let (base, dotted) = if let Some(stripped) = text.strip_suffix('.') {
+        (stripped, true)
+    } else {
+        (text.as_str(), false)
+    };
+    let value = match base {
+        "w" | "whole" => 4.0,
+        "h" | "half" => 2.0,
+        "q" | "quarter" => 1.0,
+        "8" | "e" | "eighth" => 0.5,
+        "16" | "s" | "sixteenth" => 0.25,
+        "32" => 0.125,
+        "64" => 0.0625,
+        _ => return None,
+    };
+    Some(if dotted { value * 1.5 } else { value })
+}
+
 fn strip_notation_block(text: &str) -> String {
     let mut out = Vec::new();
     let mut in_notation = false;
@@ -470,6 +760,7 @@ fn strip_notation_block(text: &str) -> String {
 /// empty so the composer can fall back to its mood defaults.
 pub fn analyze(prompt: &str) -> Description {
     let source = prompt.replace("\r\n", "\n").replace('\r', "\n");
+    let themes = parse_notated_themes(&source);
     let text = strip_notation_block(&source);
     let title = detect_title(&text);
     let bpm = detect_bpm(&text);
@@ -590,6 +881,7 @@ pub fn analyze(prompt: &str) -> Description {
         duration_seconds,
         bars: global_bars,
         modulation,
+        themes,
         sections,
         chords: vocabulary,
         progressions,
@@ -1076,6 +1368,47 @@ fn detect_key(text: &str) -> Option<String> {
     best.map(|(_, key)| key)
 }
 
+/// Read a section's key from its heading first, then from prose such as
+/// "modulates to E-flat major" or "returns to C minor". This keeps rondo
+/// sections in the right key without needing a global midpoint guess.
+fn detect_section_key(label: &str, name: &str, text: &str) -> Option<String> {
+    if let Some(key) = detect_key(&format!("{label} {name}")) {
+        return Some(key);
+    }
+    let lower = text.to_ascii_lowercase();
+    for marker in [
+        "modulates to ",
+        "modulation to ",
+        "key change to ",
+        "changes to ",
+        "change to ",
+        "returns to ",
+        "return to ",
+        "back to ",
+        "resolves to ",
+        "resolving to ",
+        "cadence on ",
+        "cadence in ",
+        "cadences on ",
+        "cadences in ",
+    ] {
+        if let Some(index) = lower.find(marker) {
+            let rest = &text[index + marker.len()..];
+            if let Some(key) = detect_key(rest) {
+                return Some(key);
+            }
+        }
+    }
+    // A closing cadence often names the key after the word "cadence" rather
+    // than at the start of a prepositional phrase.
+    if (lower.contains("cadence") || lower.contains("cadenza"))
+        && let Some(key) = detect_key(text)
+    {
+        return Some(key);
+    }
+    None
+}
+
 fn infer_key_from_chords(chords: &[Chord]) -> Option<String> {
     let first = chords.first()?;
     let mode = if first.is_minor() {
@@ -1313,7 +1646,8 @@ fn make_section(label: &str, name: &str, text: &str, header: &str) -> DescribedS
             "without drums",
             "percussion-free",
         ],
-    );
+    ) || (contains_any(&combined, &["chamber ensemble", "chamber orchestra"])
+        && !contains_any(&combined, &["drum", "percussion"]));
     let no_strings = contains_any(
         &combined,
         &[
@@ -1340,6 +1674,12 @@ fn make_section(label: &str, name: &str, text: &str, header: &str) -> DescribedS
         ("heavy", 0.06),
         ("weight", 0.05),
         ("climax", 0.10),
+        ("full chamber ensemble", 0.12),
+        ("full ensemble", 0.12),
+        ("final statement", 0.08),
+        ("final pass", 0.06),
+        ("strips back", -0.08),
+        ("stripped back", -0.08),
     ] {
         if combined.contains(word) {
             energy += delta;
@@ -1347,7 +1687,7 @@ fn make_section(label: &str, name: &str, text: &str, header: &str) -> DescribedS
     }
     energy = energy.clamp(0.15, 1.0);
 
-    let key = detect_key(&format!("{label} {name}"));
+    let key = detect_section_key(label, name, text);
     let start_seconds = clock_values(header).first().map(|(_, seconds)| *seconds);
     let end_seconds = clock_values(header).get(1).map(|(_, seconds)| *seconds);
     let stated_bars = detect_bars(header).or_else(|| detect_bars(text));
@@ -1376,9 +1716,13 @@ fn section_kind(combined: &str) -> SectionKind {
         SectionKind::Cadenza
     } else if combined.contains("climax") {
         SectionKind::Climax
-    } else if combined.contains("reprise") || combined.contains("recapitulation") {
+    } else if combined.contains("reprise")
+        || combined.contains("recapitulation")
+        || combined.contains("final statement")
+        || combined.contains("final pass")
+    {
         SectionKind::Reprise
-    } else if combined.contains("bridge") {
+    } else if combined.contains("bridge") || combined.contains("interlude") {
         SectionKind::Bridge
     } else if combined.contains("exposition") {
         SectionKind::Exposition
@@ -1446,6 +1790,14 @@ fn detect_instruments(text: &str) -> Vec<Instrument> {
     // Longest/most specific names first so "nylon guitar" wins over "guitar"
     // and "bassoon" is not read as "bass".
     const SPECS: &[(&str, &str, u8, InstrumentRole)] = &[
+        ("pad 4 (choir)", "pad 4 choir", 91, InstrumentRole::Choir),
+        (
+            "string ensemble 2",
+            "slow strings",
+            49,
+            InstrumentRole::Harmony,
+        ),
+        ("acoustic bass", "acoustic bass", 32, InstrumentRole::Bass),
         ("bass drum", "bass drum", 0, InstrumentRole::Percussion),
         ("french horn", "french horn", 60, InstrumentRole::Lead),
         ("french horns", "french horn", 60, InstrumentRole::Lead),
@@ -1593,6 +1945,18 @@ fn detect_instruments(text: &str) -> Vec<Instrument> {
                 })
             })
             .filter(|(start, _)| !is_comparison_context(&lower, *start))
+            .filter(|(start, end)| {
+                if keyword == "string" {
+                    let after = lower[*end..].trim_start();
+                    let before = lower[..*start].trim_end();
+                    !(after.starts_with("counterpoint")
+                        || after.starts_with("counter-melody")
+                        || after.starts_with("counter melody")
+                        || before.ends_with("open-"))
+                } else {
+                    true
+                }
+            })
             .collect();
         if occurrences.is_empty() {
             continue;
@@ -2236,6 +2600,103 @@ Section B: Outro (8 bars). Harp.";
     }
 
     #[test]
+    fn notated_baroque_themes_and_rondo_keys_are_read() {
+        let text = "Baroque Test is a 48-bar chamber waltz in 3/4 at 135 BPM in C minor.
+Section A: Harpsichord & Acoustic Guitar Exposition (16 bars). Harpsichord, Nylon Guitar, Acoustic Bass and Pizzicato Strings.
+Section B: Relative Major Marketplace Theme (16 bars). Modulates to E♭ Major. Vibraphone, Sitar and Standard Drum Kit.
+Section C: Final Statement & Cadence (16 bars). Returns to C Minor. Full chamber ensemble returns for a final pass.
+4. Melody Transcriptions (Letter Notation in 3/4 Time)
+A. Main Theme — Section A (C Minor | Harpsichord & Nylon Guitar)
+text
+Bar 1 (Cm): C5(q) G4(8) Eb5(8) D5(8) C5(8)
+Bar 2 (G7/B): B4(q) G4(q) D5(q)
+Use code with caution.
+B. Marketplace Theme — Section B (E♭ Major | Vibraphone & Strings)
+text
+Bar 25 (Eb): Eb5(q) G5(q) Bb5(q)
+Bar 26 (Bb/D): F5(h) D5(q)
+Use code with caution.
+5. General MIDI Orchestration (10 Channels)
+Harpsichord, Acoustic Guitar (Nylon), Sitar, Vibraphone, String Ensemble 2 (Slow Strings), Pad 4 (Choir), FX 4 (Atmosphere), Acoustic Bass, Pizzicato Strings, Standard Drum Kit.";
+        let description = analyze(text);
+        assert_eq!(description.title.as_deref(), Some("Baroque Test"));
+        assert!((description.bpm.unwrap() - 135.0).abs() < 0.01);
+        assert_eq!(
+            description.time_signature,
+            TimeSignature {
+                numerator: 3,
+                denominator: 4
+            }
+        );
+        assert_eq!(description.key.as_deref(), Some("C minor"));
+        assert_eq!(description.total_bars(), Some(48));
+        assert_eq!(
+            description.modulation.as_ref().unwrap().summary(),
+            "C minor -> Eb major -> C minor"
+        );
+        assert_eq!(description.sections.len(), 3);
+        assert_eq!(description.sections[0].key.as_deref(), Some("C minor"));
+        assert_eq!(description.sections[1].key.as_deref(), Some("Eb major"));
+        assert_eq!(description.sections[2].key.as_deref(), Some("C minor"));
+        assert!(description.sections[2].no_percussion);
+
+        assert_eq!(description.themes.len(), 2);
+        let theme_a = &description.themes[0];
+        assert_eq!(theme_a.section, "A");
+        assert_eq!(theme_a.key.as_deref(), Some("C minor"));
+        assert_eq!(theme_a.bars, 2);
+        assert_eq!(theme_a.notes.len(), 8);
+        assert_eq!(theme_a.notes[0].start, 0.0);
+        assert_eq!(theme_a.notes[0].duration, 1.0);
+        assert_eq!(theme_a.notes[0].key, 72); // C5
+        assert_eq!(theme_a.notes[1].start, 1.0);
+        assert_eq!(theme_a.notes[1].key, 67); // G4
+        assert_eq!(
+            theme_a
+                .chords
+                .iter()
+                .map(Chord::display)
+                .collect::<Vec<_>>(),
+            vec!["Cm", "G7/B"]
+        );
+        let theme_b = &description.themes[1];
+        assert_eq!(theme_b.section, "B");
+        assert_eq!(theme_b.key.as_deref(), Some("Eb major"));
+        assert_eq!(theme_b.bars, 2);
+        assert_eq!(theme_b.notes[0].key, 75); // Eb5
+        assert_eq!(
+            theme_b
+                .chords
+                .iter()
+                .map(Chord::display)
+                .collect::<Vec<_>>(),
+            vec!["Eb", "Bb/D"]
+        );
+
+        let programs: Vec<u8> = description
+            .instruments
+            .iter()
+            .map(|instrument| instrument.program)
+            .collect();
+        for expected in [6, 24, 104, 11, 49, 91, 99, 32, 45, 0] {
+            assert!(
+                programs.contains(&expected),
+                "missing program {expected}: {programs:?}"
+            );
+        }
+        assert!(
+            !programs.contains(&48),
+            "generic strings leaked: {programs:?}"
+        );
+        assert!(
+            description
+                .instruments
+                .iter()
+                .any(|instrument| instrument.name == "pad 4 choir" && instrument.program == 91)
+        );
+    }
+
+    #[test]
     fn waltz_programme_reads_time_signature_and_synth_palette() {
         let text = "Splendour is a waltz in 3/4 at 120 bpm in G major.
 Section A: Harp & Atmosphere Intro (24 bars | 0:00-0:36). Harp, FX 4 (Atmosphere), Slow Strings, without drums.
@@ -2276,6 +2737,29 @@ Section A': Harp & Violin Outro (24 bars | 3:06-3:43). Harp and sustained Violin
         }
         assert!(!names.contains(&"choir aahs"), "{names:?}");
         assert!(description.sections[0].no_percussion);
+    }
+
+    #[test]
+    fn counterpoint_and_open_string_prose_are_not_generic_strings() {
+        let instruments = detect_instruments(
+            "String Counterpoint Reprise, open-string resonance, Slow Strings and Pizzicato Strings",
+        );
+        assert!(
+            instruments
+                .iter()
+                .any(|instrument| instrument.program == 49)
+        );
+        assert!(
+            instruments
+                .iter()
+                .any(|instrument| instrument.program == 45)
+        );
+        assert!(
+            !instruments
+                .iter()
+                .any(|instrument| instrument.program == 48),
+            "{instruments:?}"
+        );
     }
 
     #[test]

@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::description::PromptAnalysis;
 use crate::description::{
-    self, DescribedSection, Description, Instrument, InstrumentRole, SectionKind,
+    self, DescribedSection, Description, Instrument, InstrumentRole, NotatedTheme, SectionKind,
 };
-use crate::song::{self, KeyChange, Note, Section, Song, TimeSignature};
+use crate::song::{self, KeyChange, Note, Section, Song, TempoChange, TimeSignature};
 use crate::theory::{self, Chord, ChordQuality};
 
 /// Default tempo for new compositions when the prompt/options do not name one.
@@ -1408,8 +1408,24 @@ fn compose_described(options: ComposeOptions, description: Description) -> Compo
             end,
             intensity: section.energy,
         });
-        let progression = choose_progression(section, &description, &section_key, section_mode);
-        let span_bars = bars_per_chord(section.kind, section.bars, progression.len());
+        let theme = theme_for_section(section, &description.themes);
+        let progression = if let Some(theme) = theme {
+            let notated = theme_progression(theme, &section_key);
+            if notated.is_empty() {
+                choose_progression(section, &description, &section_key, section_mode)
+            } else {
+                notated
+            }
+        } else {
+            choose_progression(section, &description, &section_key, section_mode)
+        };
+        // A transcribed theme names one chord per bar; do not stretch its
+        // harmony over two bars as the generic arranger would.
+        let span_bars = if theme.is_some() {
+            1
+        } else {
+            bars_per_chord(section.kind, section.bars, progression.len())
+        };
         let mut spans = build_spans(start, section.bars, beats_per_bar, &progression, span_bars);
         // When a modulating piece loops, finish with the dominant of the
         // opening key so the restart is seamless (Autumn Voyage: G7 -> B7 -> Em).
@@ -1443,9 +1459,12 @@ fn compose_described(options: ComposeOptions, description: Description) -> Compo
             &voices,
             section_root,
             section_mode,
+            &section_key,
             &mut rng,
             drums,
             &mut theme_motif,
+            &description.themes,
+            section_index + 1 == sections.len(),
         );
         cursor = end;
     }
@@ -1456,6 +1475,33 @@ fn compose_described(options: ComposeOptions, description: Description) -> Compo
         });
     }
     song.key_changes = key_changes;
+
+    // A written-out ritardando/outro cadence applies to the last two bars. The
+    // tempo map keeps the MIDI and the rendered WAV in step.
+    let prompt_lower = prompt.to_ascii_lowercase();
+    let has_ritardando = prompt_lower.contains("ritardando")
+        || prompt_lower.split_whitespace().any(|word| {
+            let word = word.trim_matches(|ch: char| !ch.is_ascii_alphabetic() && ch != '.');
+            word == "rit." || word == "rit"
+        });
+    if (has_ritardando || prompt_lower.contains("outro cadence"))
+        && let Some(last) = sections.last()
+    {
+        let last_start = cursor - last.bars as f64 * beats_per_bar;
+        let rit_start = (cursor - 2.0 * beats_per_bar).max(last_start);
+        song.tempo_changes.push(TempoChange {
+            beat: rit_start,
+            bpm: bpm * 0.95,
+        });
+        song.tempo_changes.push(TempoChange {
+            beat: cursor - beats_per_bar,
+            bpm: bpm * 0.88,
+        });
+        song.tempo_changes.push(TempoChange {
+            beat: cursor - beats_per_bar * 0.25,
+            bpm: bpm * 0.80,
+        });
+    }
 
     song.sort_notes();
     if loops {
@@ -1488,6 +1534,9 @@ fn compose_described(options: ComposeOptions, description: Description) -> Compo
     {
         tags.push("roman-numerals".into());
     }
+    if !description.themes.is_empty() {
+        tags.push("notated-theme".into());
+    }
     for instrument in description.instruments.iter().take(8) {
         tags.push(instrument.name.clone());
     }
@@ -1516,8 +1565,11 @@ fn compose_described(options: ComposeOptions, description: Description) -> Compo
         .collect::<Vec<_>>()
         .join(", ");
     let harmony = description
-        .progressions
+        .themes
         .first()
+        .map(|theme| theme.chords.as_slice())
+        .filter(|chords| !chords.is_empty())
+        .or_else(|| description.progressions.first().map(Vec::as_slice))
         .map(|progression| {
             progression
                 .iter()
@@ -2080,8 +2132,9 @@ fn section_palette<'a>(section: &DescribedSection, voices: &'a [Voice]) -> Secti
         })
         .collect();
     if harmony.is_empty() && !section.kind.is_cadenza() {
-        // Prefer sustained beds over a pizzicato line when the section did
-        // not name its own harmony instruments.
+        // Prefer one sustained bed over a pizzicato line when the section did
+        // not name its own harmony instruments. Naming several beds in the
+        // section (A': slow strings + choir) still selects all of them.
         harmony = voices
             .iter()
             .filter(|voice| {
@@ -2090,6 +2143,7 @@ fn section_palette<'a>(section: &DescribedSection, voices: &'a [Voice]) -> Secti
                     InstrumentRole::Harmony | InstrumentRole::Pad | InstrumentRole::Choir
                 ) && voice.program != 45
             })
+            .take(1)
             .collect();
         if harmony.is_empty() {
             harmony = voices
@@ -2100,6 +2154,7 @@ fn section_palette<'a>(section: &DescribedSection, voices: &'a [Voice]) -> Secti
                         InstrumentRole::Harmony | InstrumentRole::Pad | InstrumentRole::Choir
                     )
                 })
+                .take(1)
                 .collect();
         }
     }
@@ -2122,6 +2177,11 @@ fn section_palette<'a>(section: &DescribedSection, voices: &'a [Voice]) -> Secti
             .filter(|voice| voice.role == InstrumentRole::Arp)
             .collect();
     }
+    if is_interlude_section(section) {
+        // Keep the interlude transparent: two arpeggiators answer the lead
+        // instead of blanketing it with every plucked colour.
+        arps.truncate(2);
+    }
 
     let bass = voices
         .iter()
@@ -2131,14 +2191,9 @@ fn section_palette<'a>(section: &DescribedSection, voices: &'a [Voice]) -> Secti
         .iter()
         .filter(|voice| selected(voice) && voice.role == InstrumentRole::Percussion)
         .collect();
-    if percussion.is_empty()
-        && matches!(section.kind, SectionKind::Exposition | SectionKind::Climax)
-    {
-        percussion = voices
-            .iter()
-            .filter(|voice| voice.role == InstrumentRole::Percussion)
-            .collect();
-    }
+    // A section that names its own palette but no drum kit is intentionally
+    // percussion-free (Baroque A). Sections with no palette use the global
+    // palette, including any global drum kit.
     if section.no_percussion {
         percussion.clear();
     }
@@ -2158,6 +2213,109 @@ fn section_palette<'a>(section: &DescribedSection, voices: &'a [Voice]) -> Secti
     }
 }
 
+fn theme_for_section<'a>(
+    section: &DescribedSection,
+    themes: &'a [NotatedTheme],
+) -> Option<&'a NotatedTheme> {
+    let label = NotatedTheme::label_key(&section.label);
+    themes.iter().find(|theme| theme.section == label)
+}
+
+fn is_counterpoint_section(section: &DescribedSection) -> bool {
+    let text = format!("{} {}", section.label, section.name).to_ascii_lowercase();
+    text.contains("counterpoint")
+        || text.contains("counter-melody")
+        || text.contains("counter melody")
+}
+
+fn is_interlude_section(section: &DescribedSection) -> bool {
+    format!("{} {}", section.label, section.name)
+        .to_ascii_lowercase()
+        .contains("interlude")
+}
+
+/// Pitch classes of the transcribed melody active in this span.
+fn theme_melody_pcs(
+    theme: &NotatedTheme,
+    semitones: i32,
+    start_beat: f64,
+    beats_per_bar: f64,
+    span: &ChordSpan,
+) -> Vec<i32> {
+    let phrase_beats = theme.bars as f64 * beats_per_bar;
+    if phrase_beats <= 0.0 {
+        return Vec::new();
+    }
+    let local_start = (span.start - start_beat).rem_euclid(phrase_beats);
+    let local_end = local_start + (span.end - span.start);
+    let mut pcs = Vec::new();
+    for note in &theme.notes {
+        let note_end = note.start + note.duration;
+        if note.start < local_end - 1e-6 && note_end > local_start + 1e-6 {
+            let pc = (note.key as i32 + semitones).rem_euclid(12);
+            if !pcs.contains(&pc) {
+                pcs.push(pc);
+            }
+        }
+    }
+    pcs
+}
+
+/// A sustained chord tone may not sit a minor second from the theme, and a
+/// non-dominant tritone with the theme is also masked. The functional V7
+/// third/seventh tritone is deliberately kept.
+fn theme_pitch_clashes(pitch: u8, melody_pcs: &[i32], chord: &Chord) -> bool {
+    let pc = (pitch % 12) as i32;
+    let dominant = dominant_tritone_pcs(chord);
+    for melody in melody_pcs {
+        let interval = (pc - *melody).rem_euclid(12);
+        if interval == 1 || interval == 11 {
+            return true;
+        }
+        if interval == 6 {
+            if let Some((third, seventh)) = dominant
+                && ((pc == third && *melody == seventh) || (pc == seventh && *melody == third))
+            {
+                continue;
+            }
+            return true;
+        }
+    }
+    false
+}
+
+fn theme_progression(theme: &NotatedTheme, section_key: &str) -> Vec<Chord> {
+    let semitones = theme_key_delta(theme.key.as_deref(), section_key);
+    theme
+        .chords
+        .iter()
+        .map(|chord| transpose_chord(chord, semitones))
+        .collect()
+}
+
+fn theme_key_delta(theme_key: Option<&str>, section_key: &str) -> i32 {
+    let Some(theme_key) = theme_key else {
+        return 0;
+    };
+    let (Some((theme_root, _)), Some((section_root, _))) =
+        (theory::parse_key(theme_key), theory::parse_key(section_key))
+    else {
+        return 0;
+    };
+    (section_root - theme_root).rem_euclid(12)
+}
+
+fn transpose_chord(chord: &Chord, semitones: i32) -> Chord {
+    if semitones == 0 {
+        return chord.clone();
+    }
+    let mut out = chord.clone();
+    out.root = (out.root + semitones).rem_euclid(12);
+    out.bass = out.bass.map(|bass| (bass + semitones).rem_euclid(12));
+    out.label.clear();
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn arrange_section(
     song: &mut Song,
@@ -2168,21 +2326,34 @@ fn arrange_section(
     voices: &[Voice],
     root: i32,
     mode: &str,
+    section_key: &str,
     rng: &mut Rng,
     drums: bool,
     theme_motif: &mut Option<ThemeMotif>,
+    themes: &[NotatedTheme],
+    is_final: bool,
 ) {
     let palette = section_palette(section, voices);
     let center = section_voicing_center(section);
     let voicings = plan_voicings(spans, center);
-    arrange_harmony(
-        song,
-        section,
-        spans,
-        &voicings,
-        &palette.harmony,
-        beats_per_bar,
-    );
+    let theme = theme_for_section(section, themes);
+    let theme_semitones = theme
+        .map(|theme| theme_key_delta(theme.key.as_deref(), section_key))
+        .unwrap_or(0);
+    let counterpoint = theme.is_some_and(|_| is_counterpoint_section(section));
+    if !counterpoint {
+        arrange_harmony(
+            song,
+            section,
+            spans,
+            &voicings,
+            &palette.harmony,
+            beats_per_bar,
+            theme,
+            theme_semitones,
+            start_beat,
+        );
+    }
     arrange_bass(song, section, spans, palette.bass, beats_per_bar, rng);
     arrange_arpeggios(
         song,
@@ -2193,21 +2364,37 @@ fn arrange_section(
         &voicings,
         &palette.arps,
         rng,
+        theme,
+        theme_semitones,
     );
-    arrange_melody(
-        song,
-        section,
-        start_beat,
-        beats_per_bar,
-        spans,
-        &voicings,
-        &palette.leads,
-        palette.harmony.first().copied(),
-        root,
-        mode,
-        rng,
-        theme_motif,
-    );
+    let used_theme = theme.is_some_and(|theme| {
+        arrange_notated_theme(
+            song,
+            section,
+            start_beat,
+            beats_per_bar,
+            theme,
+            &palette,
+            section_key,
+            is_final,
+        )
+    });
+    if !used_theme {
+        arrange_melody(
+            song,
+            section,
+            start_beat,
+            beats_per_bar,
+            spans,
+            &voicings,
+            &palette.leads,
+            palette.harmony.first().copied(),
+            root,
+            mode,
+            rng,
+            theme_motif,
+        );
+    }
     arrange_percussion(
         song,
         section,
@@ -2250,6 +2437,7 @@ fn section_voicing_center(section: &DescribedSection) -> i32 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn arrange_harmony(
     song: &mut Song,
     section: &DescribedSection,
@@ -2257,6 +2445,9 @@ fn arrange_harmony(
     voicings: &[Vec<u8>],
     voices: &[&Voice],
     beats_per_bar: f64,
+    theme: Option<&NotatedTheme>,
+    theme_semitones: i32,
+    start_beat: f64,
 ) {
     if section.kind.is_cadenza() {
         return;
@@ -2278,6 +2469,18 @@ fn arrange_harmony(
             &[(0.0, length - 0.03, 0.0)]
         };
         let tritone = dominant_tritone_pcs(&span.chord);
+        let final_bar = section.name.to_ascii_lowercase().contains("final")
+            && span.start
+                >= start_beat + section.bars as f64 * beats_per_bar - beats_per_bar - 1e-6;
+        let melody_pcs = if final_bar {
+            Vec::new()
+        } else {
+            theme
+                .map(|theme| {
+                    theme_melody_pcs(theme, theme_semitones, start_beat, beats_per_bar, span)
+                })
+                .unwrap_or_default()
+        };
         for (voice_index, voice) in voices.iter().enumerate() {
             if section.no_strings && voice.name.contains("string") {
                 continue;
@@ -2319,6 +2522,16 @@ fn arrange_harmony(
                     };
                     notes.retain(|pitch| ((*pitch % 12) as i32) != omit);
                 }
+            }
+            // A sustained bed must not sit a minor second or a non-dominant
+            // tritone against a passing tone in the transcribed melody. The
+            // melody already carries that colour, so the bed can safely omit
+            // the colliding chord tone.
+            if !melody_pcs.is_empty() {
+                notes.retain(|pitch| !theme_pitch_clashes(*pitch, &melody_pcs, &span.chord));
+            }
+            if notes.is_empty() {
+                continue;
             }
             if voice.program == 45 {
                 let bars = (length / beats_per_bar).round().max(1.0) as u32;
@@ -2542,6 +2755,8 @@ fn arrange_arpeggios(
     voicings: &[Vec<u8>],
     voices: &[&Voice],
     rng: &mut Rng,
+    theme: Option<&NotatedTheme>,
+    theme_semitones: i32,
 ) {
     if voices.is_empty() {
         return;
@@ -2568,17 +2783,37 @@ fn arrange_arpeggios(
             tones.extend(span.chord.safe_upper_from(base));
             tones.sort();
             tones.dedup();
+            let final_bar = section.name.to_ascii_lowercase().contains("final")
+                && span.start
+                    >= start_beat + section.bars as f64 * beats_per_bar - beats_per_bar - 1e-6;
+            let melody_pcs = if final_bar {
+                Vec::new()
+            } else {
+                theme
+                    .map(|theme| {
+                        theme_melody_pcs(theme, theme_semitones, start_beat, beats_per_bar, span)
+                    })
+                    .unwrap_or_default()
+            };
+            if !melody_pcs.is_empty() {
+                tones.retain(|pitch| !theme_pitch_clashes(*pitch, &melody_pcs, &span.chord));
+            }
             if tones.len() < 2 {
                 continue;
             }
+            let bridge_step = if is_interlude_section(section) {
+                0.5
+            } else {
+                0.25
+            };
             let step = if beats_per_bar <= 3.5 {
                 match section.kind {
-                    SectionKind::Cadenza | SectionKind::Bridge => 0.25,
+                    SectionKind::Cadenza | SectionKind::Bridge => bridge_step,
                     _ => 0.5,
                 }
             } else {
                 match section.kind {
-                    SectionKind::Cadenza | SectionKind::Bridge => 0.25,
+                    SectionKind::Cadenza | SectionKind::Bridge => bridge_step,
                     SectionKind::Exposition => 1.0,
                     _ => 0.5,
                 }
@@ -2642,6 +2877,165 @@ fn arp_index_styled(style: usize, step: usize, len: usize) -> usize {
         _ => [0usize, 2, 4, 2, 1, 3, 5, 3][step % 8] % len,
     };
     index.min(len - 1)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn arrange_notated_theme(
+    song: &mut Song,
+    section: &DescribedSection,
+    start_beat: f64,
+    beats_per_bar: f64,
+    theme: &NotatedTheme,
+    palette: &SectionPalette,
+    section_key: &str,
+    is_final: bool,
+) -> bool {
+    if theme.notes.is_empty() || theme.bars == 0 {
+        return false;
+    }
+    let counterpoint = is_counterpoint_section(section);
+    let candidates: Vec<&Voice> = if counterpoint {
+        if palette.harmony.is_empty() {
+            palette.leads.clone()
+        } else {
+            palette.harmony.clone()
+        }
+    } else if palette.leads.is_empty() {
+        palette.harmony.clone()
+    } else {
+        palette.leads.clone()
+    };
+    if candidates.is_empty() {
+        return false;
+    }
+    let max_voices = if is_final && !counterpoint { 4 } else { 2 };
+    let voices: Vec<&Voice> = candidates.into_iter().take(max_voices).collect();
+    let semitones = theme_key_delta(theme.key.as_deref(), section_key);
+    let phrase_beats = theme.bars as f64 * beats_per_bar;
+    let section_end = start_beat + section.bars as f64 * beats_per_bar;
+    let full_reps = (section.bars / theme.bars) as usize;
+    let remainder = section.bars % theme.bars;
+    let reps = if is_final && full_reps > 0 && remainder > 0 {
+        full_reps
+    } else {
+        section.bars.div_ceil(theme.bars).max(1) as usize
+    };
+    let octave_shift = |voice_index: usize, program: u8| -> i32 {
+        if voice_index == 1 && matches!(program, 24 | 91) {
+            -12
+        } else {
+            0
+        }
+    };
+    for rep in 0..reps {
+        let rep_start = start_beat + rep as f64 * phrase_beats;
+        if rep_start >= section_end - 1e-6 {
+            break;
+        }
+        for (voice_index, voice) in voices.iter().enumerate() {
+            let shift = octave_shift(voice_index, voice.program);
+            for (note_index, note) in theme.notes.iter().enumerate() {
+                let note_start = rep_start + note.start;
+                if note_start >= section_end - 1e-6 {
+                    continue;
+                }
+                let mut key = note.key as i32 + semitones + shift;
+                key = key.clamp(0, 127);
+                let duration = if counterpoint {
+                    let next_start = theme.notes[note_index + 1..]
+                        .iter()
+                        .find(|next| next.start > note.start + 1e-6)
+                        .map(|next| next.start)
+                        .unwrap_or(phrase_beats);
+                    (next_start - note.start).max(note.duration)
+                } else {
+                    note.duration * theme_gate(voice.program, note.duration)
+                };
+                let duration = duration.min((section_end - note_start).max(0.08)).max(0.08);
+                let velocity = theme_velocity(voice.program, counterpoint, section.energy)
+                    .saturating_sub((voice_index.min(3) as u8) * 3);
+                song.notes.push(Note {
+                    start: note_start,
+                    duration,
+                    key: key as u8,
+                    velocity,
+                    channel: voice.channel,
+                    program: voice.program,
+                    bank: 0,
+                    percussion: false,
+                });
+            }
+        }
+    }
+    // A final section that does not divide evenly into phrases ends on a held
+    // tonic rather than restarting the theme for a partial bar.
+    let covered = reps as u32 * theme.bars;
+    if is_final && full_reps > 0 && section.bars > covered {
+        let cadence_bars = section.bars - covered;
+        let cadence_start = start_beat + covered as f64 * beats_per_bar;
+        let last = theme.notes.last().map(|note| note.key).unwrap_or(60);
+        for bar in 0..cadence_bars {
+            let bar_start = cadence_start + bar as f64 * beats_per_bar;
+            for (voice_index, voice) in voices.iter().enumerate() {
+                let shift = octave_shift(voice_index, voice.program);
+                let key = (last as i32 + semitones + shift).clamp(0, 127) as u8;
+                song.notes.push(Note {
+                    start: bar_start,
+                    duration: (beats_per_bar - 0.05).max(0.1),
+                    key,
+                    velocity: theme_velocity(voice.program, counterpoint, section.energy)
+                        .saturating_sub(4 + voice_index.min(3) as u8 * 3),
+                    channel: voice.channel,
+                    program: voice.program,
+                    bank: 0,
+                    percussion: false,
+                });
+            }
+        }
+    }
+    true
+}
+
+fn theme_gate(program: u8, duration: f64) -> f64 {
+    match program {
+        24 => 0.62,
+        104 => 0.68,
+        91 | 49 => 1.0,
+        11 => 0.92,
+        6 => {
+            if duration >= 2.0 {
+                0.9
+            } else {
+                0.55
+            }
+        }
+        _ => {
+            if duration >= 2.0 {
+                0.9
+            } else {
+                0.6
+            }
+        }
+    }
+}
+
+fn theme_velocity(program: u8, counterpoint: bool, energy: f32) -> u8 {
+    let base = if counterpoint {
+        match program {
+            91 => 52.0,
+            49 => 60.0,
+            _ => 58.0,
+        }
+    } else {
+        match program {
+            6 => 86.0,
+            24 => 76.0,
+            11 => 80.0,
+            104 => 78.0,
+            _ => 78.0,
+        }
+    };
+    (base + energy * 14.0).clamp(30.0, 108.0) as u8
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3065,6 +3459,7 @@ fn arrange_percussion(
     let kit = has_kit
         || (keys.is_empty()
             && drums
+            && section.instruments.is_empty()
             && matches!(section.kind, SectionKind::Exposition | SectionKind::Climax));
     if keys.is_empty() && !kit {
         return;
@@ -3394,6 +3789,118 @@ Section C: Closing Cadenza (4 bars). Harp and celesta fade out, loop restarts se
                 .filter(|note| note.percussion)
                 .all(|note| note.start > 16.0)
         );
+    }
+
+    #[test]
+    fn notated_baroque_theme_is_stated_literally() {
+        let text = "Baroque Test is a 48-bar chamber waltz in 3/4 at 135 BPM in C minor with a ritardando/outro cadence.
+Section A: Harpsichord & Acoustic Guitar Exposition (16 bars). Harpsichord, Nylon Guitar, Acoustic Bass and Pizzicato Strings.
+Section B: Relative Major Marketplace Theme (16 bars). Modulates to E♭ Major. Vibraphone, Sitar and Standard Drum Kit.
+Section A'': Final Statement & Cadence (16 bars). Returns to C Minor. Full chamber ensemble returns for a final pass.
+4. Melody Transcriptions (Letter Notation in 3/4 Time)
+A. Main Theme — Section A (C Minor | Harpsichord & Nylon Guitar)
+text
+Bar 1 (Cm): C5(q) G4(8) Eb5(8) D5(8) C5(8)
+Bar 2 (G7/B): B4(q) G4(q) D5(q)
+Bar 3 (Cm): C5(q) G4(8) Eb5(8) D5(8) C5(8)
+Bar 4 (Fm): F5(h) Eb5(8) D5(8)
+Bar 5 (Cm/G): Eb5(q) C5(q) G4(q)
+Bar 6 (Ab): Ab4(q) C5(q) Eb5(q)
+Bar 7 (G7): D5(h) B4(q)
+Bar 8 (Cm): C5(h.)
+Use code with caution.
+B. Marketplace Theme — Section B (E♭ Major | Vibraphone & Strings)
+text
+Bar 25 (Eb): Eb5(q) G5(q) Bb5(q)
+Bar 26 (Bb/D): F5(h) D5(q)
+Use code with caution.
+5. General MIDI Orchestration (10 Channels)
+Harpsichord, Acoustic Guitar (Nylon), Sitar, Vibraphone, String Ensemble 2 (Slow Strings), Pad 4 (Choir), FX 4 (Atmosphere), Acoustic Bass, Pizzicato Strings, Standard Drum Kit.";
+        let composed = compose(options(text));
+        let song = &composed.song;
+        assert_eq!(song.key, "C minor");
+        assert!((song.bpm - 135.0).abs() < 0.01);
+        assert_eq!(
+            song.time_signature,
+            TimeSignature {
+                numerator: 3,
+                denominator: 4
+            }
+        );
+        assert_eq!(song.sections.len(), 3);
+        assert!((song.sections[0].end - 48.0).abs() < 0.01);
+        assert!((song.sections[1].end - 96.0).abs() < 0.01);
+        assert!(!song.tempo_changes.is_empty());
+
+        // The A theme is stated at its written pitches by both plucked leads.
+        for program in [6, 24] {
+            for (start, key) in [(0.0, 72), (1.0, 67), (1.5, 75), (2.0, 74), (2.5, 72)] {
+                assert!(
+                    song.notes.iter().any(|note| {
+                        !note.percussion
+                            && note.program == program
+                            && (note.start - start).abs() < 1e-6
+                            && note.key == key
+                    }),
+                    "missing theme note {key} at {start} on program {program}"
+                );
+            }
+        }
+        // The B theme is stated by vibraphone and sitar at bar 25 (beat 48).
+        for program in [11, 104] {
+            for (start, key) in [(48.0, 75), (49.0, 79), (50.0, 82)] {
+                assert!(
+                    song.notes.iter().any(|note| {
+                        !note.percussion
+                            && note.program == program
+                            && (note.start - start).abs() < 1e-6
+                            && note.key == key
+                    }),
+                    "missing B theme note {key} at {start} on program {program}"
+                );
+            }
+        }
+        // The notated Ab bar replaces the prose progression's missing bVI:
+        // the bass lands on Ab at bar 6 (beat 15).
+        assert!(song.notes.iter().any(|note| {
+            note.program == 32 && (note.start - 15.0).abs() < 1e-6 && note.key % 12 == 8
+        }));
+        // Only the E-flat marketplace section has drums.
+        assert!(
+            song.notes
+                .iter()
+                .filter(|note| note.percussion)
+                .all(|note| { note.start >= 48.0 && note.start < 96.0 })
+        );
+        // A'' reuses the A theme and ends on the written C5 cadence.
+        let last_start = song.sections.last().unwrap().end - 3.0;
+        assert!(song.notes.iter().any(|note| {
+            note.program == 6
+                && (note.start - last_start).abs() < 1e-6
+                && note.key == 72
+                && note.duration > 2.0
+        }));
+
+        // The melody-aware beds leave no minor-second overlaps.
+        let notes: Vec<&Note> = song.notes.iter().filter(|note| !note.percussion).collect();
+        for (index, left) in notes.iter().enumerate() {
+            for right in notes.iter().skip(index + 1) {
+                if right.start >= left.start + left.duration {
+                    break;
+                }
+                if left.start >= right.start + right.duration || left.key == right.key {
+                    continue;
+                }
+                let interval = (left.key as i32 - right.key as i32).rem_euclid(12);
+                assert!(
+                    interval != 1 && interval != 11,
+                    "minor-second overlap at {}: {} vs {}",
+                    left.start,
+                    left.key,
+                    right.key
+                );
+            }
+        }
     }
 
     #[test]
