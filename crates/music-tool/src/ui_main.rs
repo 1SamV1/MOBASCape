@@ -799,12 +799,15 @@ impl Studio {
                         }
                         self.refresh_library();
                         self.bank = result.entry.bank.clone();
+                        let bank_name = self
+                            .banks
+                            .iter()
+                            .find(|bank| bank.id == result.entry.bank)
+                            .map(|bank| bank.name.clone())
+                            .unwrap_or_else(|| result.entry.bank.clone());
                         self.info(format!(
-                            "Rendered {} with {} in {:.1}s ({:.1}s audio)",
-                            result.entry.title,
-                            result.entry.bank,
-                            elapsed,
-                            result.stats.duration_seconds
+                            "Rendered {} with {} in {:.1}s ({:.1}s audio, notes unchanged)",
+                            result.entry.title, bank_name, elapsed, result.stats.duration_seconds
                         ));
                         eprintln!(
                             "music ui: render done {} in {:.2}s",
@@ -1401,13 +1404,8 @@ impl Studio {
                 ui.label("Title");
                 ui.text_edit_singleline(&mut self.compose.title);
                 ui.label("Bank");
-                egui::ComboBox::from_id_salt("compose_bank")
-                    .selected_text(&self.compose.bank)
-                    .show_ui(ui, |ui| {
-                        for bank in ["osrs", "rs3", "gm"] {
-                            ui.selectable_value(&mut self.compose.bank, bank.into(), bank);
-                        }
-                    });
+                let banks = self.banks.clone();
+                bank_combo(ui, "compose_bank", &mut self.compose.bank, &banks);
                 ui.end_row();
                 ui.label("BPM (0 = 100)");
                 ui.add(
@@ -1509,6 +1507,24 @@ impl Studio {
                             self.play_rendered();
                         }
                     }
+                    ui.separator();
+                    ui.label(RichText::new("sound set").size(10.0).color(MUTED));
+                    let banks = self.banks.clone();
+                    let sound_ready = self.render_rx.is_none() && self.compose_rx.is_none();
+                    let changed = ui
+                        .add_enabled_ui(sound_ready, |ui| {
+                            bank_combo(ui, "sound_set", &mut self.bank, &banks)
+                        })
+                        .inner;
+                    if changed {
+                        let name = banks
+                            .iter()
+                            .find(|bank| bank.id == self.bank)
+                            .map(|bank| bank.name.clone())
+                            .unwrap_or_else(|| self.bank.clone());
+                        self.info(format!("Sound set: {name} - re-rendering the same notes"));
+                        self.render_and_play();
+                    }
                 });
                 ui.horizontal(|ui| {
                     ui.label("snap");
@@ -1560,15 +1576,6 @@ impl Studio {
                     if ui.button("Assign to slot").clicked() {
                         self.assign_ost();
                     }
-                    ui.separator();
-                    ui.label("bank");
-                    egui::ComboBox::from_id_salt("render_bank")
-                        .selected_text(&self.bank)
-                        .show_ui(ui, |ui| {
-                            for bank in ["osrs", "rs3", "gm"] {
-                                ui.selectable_value(&mut self.bank, bank.into(), bank);
-                            }
-                        });
                 });
             });
     }
@@ -1905,6 +1912,53 @@ fn snap_to(value: f64, snap: f64) -> f64 {
         value
     } else {
         (value / snap).round() * snap
+    }
+}
+
+/// SoundFont/instrument-set selector. Returns true only when the user picked a
+/// different installed bank. Missing registry entries stay visible but
+/// disabled, so the reason a bank cannot be used is obvious.
+fn bank_combo(ui: &mut egui::Ui, id: &str, current: &mut String, banks: &[BankStatus]) -> bool {
+    let selected_name = match banks.iter().find(|bank| bank.id == *current) {
+        Some(bank) if !bank.exists => format!("{} (missing)", bank.name),
+        Some(bank) => bank.name.clone(),
+        None => current.clone(),
+    };
+    let mut chosen = None;
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(selected_name)
+        .width(190.0)
+        .show_ui(ui, |ui| {
+            for bank in banks {
+                let text = if bank.exists {
+                    bank.name.clone()
+                } else {
+                    format!("{} (missing)", bank.name)
+                };
+                let response = ui
+                    .add_enabled_ui(bank.exists, |ui| {
+                        ui.selectable_label(*current == bank.id, text)
+                    })
+                    .inner;
+                if response.clicked() && *current != bank.id {
+                    chosen = Some(bank.id.clone());
+                }
+                let hover = match bank.presets {
+                    Some(presets) => format!("{presets} presets\n{}", bank.path),
+                    None => bank.path.clone(),
+                };
+                response.on_hover_text(hover);
+            }
+        })
+        .response
+        .on_hover_text(
+            "Swap the SoundFont instrument set. MIDI notes, placements and GM program assignments stay unchanged.",
+        );
+    if let Some(bank) = chosen {
+        *current = bank;
+        true
+    } else {
+        false
     }
 }
 

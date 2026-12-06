@@ -82,6 +82,10 @@ dark OSRS-styled studio with:
   to erase, hover for key/velocity, and inspect start/length/velocity/program
   in the right panel;
 - save, undo, transpose, quantize, render, render-and-play, and OST assignment;
+- a **sound set** selector in the piano-roll toolbar lists every installed
+  SoundFont. Picking a different bank re-renders the same MIDI and starts
+  playback without moving or changing any notes; missing registry banks stay
+  visible but disabled;
 - delete a song from the library or inspector, with a confirmation dialog and
   an optional "also delete MIDI and WAV" checkbox;
 - cache track browsing/import and SoundFont status;
