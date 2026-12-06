@@ -301,24 +301,71 @@ impl Chord {
     pub fn voicing(&self, center: i32, count: usize) -> Vec<u8> {
         let count = count.max(1);
         let pcs = self.pitch_classes();
+        if pcs.is_empty() {
+            return Vec::new();
+        }
+        if count == 1 {
+            let best = pcs
+                .iter()
+                .map(|pc| nearest_pitch_for_pc(*pc, center))
+                .min_by_key(|pitch| ((*pitch as i32) - center).abs())
+                .unwrap_or(60);
+            return vec![best];
+        }
+
+        let mut candidates: Vec<u8> = (center - 15..=center + 15)
+            .filter(|pitch| (24..=108).contains(pitch))
+            .filter(|pitch| pcs.contains(&(*pitch % 12)))
+            .map(|pitch| pitch as u8)
+            .collect();
+        if candidates.len() < count {
+            candidates = (24..=108)
+                .filter(|pitch| pcs.contains(&(*pitch % 12)))
+                .map(|pitch| pitch as u8)
+                .collect();
+        }
+        if candidates.len() < count {
+            return self.fallback_voicing(center, count);
+        }
+
+        let mut indices: Vec<usize> = (0..count).collect();
+        let mut best: Option<(i32, Vec<u8>)> = None;
+        loop {
+            let pitches: Vec<u8> = indices.iter().map(|&index| candidates[index]).collect();
+            if let Some(score) = voicing_score(self, &pitches, center) {
+                if best
+                    .as_ref()
+                    .is_none_or(|(best_score, _)| score > *best_score)
+                {
+                    best = Some((score, pitches));
+                }
+            }
+            if !next_combination(&mut indices, candidates.len()) {
+                break;
+            }
+        }
+
+        if let Some((_, mut pitches)) = best {
+            pitches.sort();
+            pitches
+        } else {
+            self.fallback_voicing(center, count)
+        }
+    }
+
+    fn fallback_voicing(&self, center: i32, count: usize) -> Vec<u8> {
+        let pcs = self.pitch_classes();
         let mut nearest = Vec::with_capacity(pcs.len());
         for pc in &pcs {
-            let pitch = nearest_pitch_for_pc(*pc, center);
-            nearest.push(pitch);
+            nearest.push(nearest_pitch_for_pc(*pc, center));
         }
         nearest.sort_by_key(|pitch| ((*pitch as i32) - center).abs());
         nearest.truncate(count.min(nearest.len()));
-        // If the chord has fewer tones than requested, add octave doublings of
-        // the closest tones.
         let mut index = 0;
         while nearest.len() < count && !nearest.is_empty() {
             let pitch = nearest[index % nearest.len()];
             let doubled = if pitch <= 96 { pitch + 12 } else { pitch - 12 };
-            if !nearest.contains(&doubled) {
-                nearest.push(doubled);
-            } else {
-                nearest.push(pitch);
-            }
+            nearest.push(doubled);
             index += 1;
         }
         nearest.sort();
@@ -600,6 +647,104 @@ fn chord_symbol(chord: &Chord) -> String {
     label
 }
 
+fn voicing_score(chord: &Chord, pitches: &[u8], center: i32) -> Option<i32> {
+    let mut sorted = pitches.to_vec();
+    sorted.sort();
+    if sorted.windows(2).any(|pair| pair[0] == pair[1]) {
+        return None;
+    }
+    // A minor second or minor ninth inside a sustained chord voicing is the
+    // main source of accidental harshness. Reject semitone-class intervals of
+    // 1 or 13 semitones. A major seventh (11 semitones) is allowed because it
+    // is the correct spacing for a major-seventh chord; the root must sit
+    // below the seventh, not an octave above it.
+    if sorted.windows(2).any(|pair| pair[1] - pair[0] == 1) {
+        return None;
+    }
+    for (index, low) in sorted.iter().enumerate() {
+        for high in &sorted[index + 1..] {
+            let distance = *high as i32 - *low as i32;
+            if distance % 12 == 1 && distance != 11 {
+                return None;
+            }
+        }
+    }
+
+    let pcs: Vec<i32> = sorted.iter().map(|pitch| (*pitch % 12) as i32).collect();
+    let root = chord.root;
+    let third = chord
+        .intervals()
+        .get(1)
+        .map(|interval| (chord.root + interval).rem_euclid(12))
+        .unwrap_or((chord.root + 4).rem_euclid(12));
+    let seventh = chord
+        .intervals()
+        .get(3)
+        .map(|interval| (chord.root + interval).rem_euclid(12));
+    let extension_pcs: Vec<i32> = chord
+        .intervals()
+        .iter()
+        .filter(|interval| **interval >= 14)
+        .map(|interval| (chord.root + interval).rem_euclid(12))
+        .collect();
+
+    let has_extension = chord.intervals().iter().any(|interval| *interval >= 14);
+    let mut score = 0;
+    if pcs.contains(&root) {
+        // Extended chords sound clearer rootless in the upper voices: the
+        // bass supplies the root, while the upper structure keeps the 9th
+        // without putting the root a minor ninth away from it.
+        score += if has_extension { 10 } else { 40 };
+    }
+    if pcs.contains(&third) {
+        score += 25;
+    }
+    if let Some(seventh) = seventh
+        && pcs.contains(&seventh)
+    {
+        score += 15;
+    }
+    if extension_pcs.iter().any(|pc| pcs.contains(pc)) {
+        score += if has_extension { 55 } else { 10 };
+    } else if has_extension {
+        // Keep the colour tone (9th/11th/13th) in extended chords. The bass
+        // supplies the root, so a rootless or fifth-less upper voicing is
+        // preferable to losing the extension.
+        return None;
+    }
+
+    let mean = sorted.iter().map(|pitch| *pitch as i32).sum::<i32>() / sorted.len() as i32;
+    score -= (mean - center).abs() * 2;
+    let span = *sorted.last().unwrap_or(&60) as i32 - *sorted.first().unwrap_or(&60) as i32;
+    score -= (span - 12).abs();
+    for pair in sorted.windows(2) {
+        let gap = pair[1] - pair[0];
+        if gap > 9 {
+            score -= (gap - 9) as i32 * 3;
+        }
+    }
+    let unique = pcs
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    score -= (pcs.len() - unique.len()) as i32 * 8;
+    Some(score)
+}
+
+fn next_combination(indices: &mut [usize], n: usize) -> bool {
+    let k = indices.len();
+    for position in (0..k).rev() {
+        if indices[position] < n - k + position {
+            indices[position] += 1;
+            for next in position + 1..k {
+                indices[next] = indices[next - 1] + 1;
+            }
+            return true;
+        }
+    }
+    false
+}
+
 fn nearest_pitch_for_pc(pc: i32, center: i32) -> u8 {
     let mut best = 0u8;
     let mut best_distance = i32::MAX;
@@ -808,6 +953,28 @@ mod tests {
         assert_eq!(voicing.len(), 4);
         assert!(voicing.iter().all(|pitch| *pitch >= 48 && *pitch <= 84));
         assert!(voicing.windows(2).all(|pair| pair[0] <= pair[1]));
+    }
+
+    #[test]
+    fn sustained_voicings_avoid_minor_seconds() {
+        for symbol in ["Gm9", "Cmaj7", "Cmaj7/G", "Ebmaj7", "D7", "Am", "F"] {
+            let chord = Chord::parse(symbol).unwrap();
+            let voicing = chord.voicing(60, 4);
+            assert_eq!(voicing.len(), 4, "{symbol}");
+            assert!(
+                voicing.windows(2).all(|pair| pair[1] - pair[0] > 1),
+                "{symbol}: {voicing:?}"
+            );
+            for (index, low) in voicing.iter().enumerate() {
+                for high in &voicing[index + 1..] {
+                    let distance = *high as i32 - *low as i32;
+                    assert!(
+                        distance % 12 != 1 || distance == 11,
+                        "{symbol}: minor ninth {low}->{high} in {voicing:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

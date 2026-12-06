@@ -222,7 +222,9 @@ The long-form arranger uses the section map instead of a fixed pop layout:
 - a chord plan per section, built from the written progression or a modal
   fallback that uses the vocabulary found in the text (for example G Dorian
   `Gm9` / `Cmaj7/G` with a borrowed `Ebmaj7`);
-- sustained strings, pads and choir with close voicings;
+- sustained strings, pads and choir with open voicings; the beds, arpeggios
+  and melody share one upper-structure register per section, and voicings are
+  screened to avoid minor seconds and minor ninths;
 - bass patterns that follow the section energy and chord roots;
 - harp, celesta, piano and guitar arpeggios, including the opening and closing
   cadenzas;
