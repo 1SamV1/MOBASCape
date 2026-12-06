@@ -1,6 +1,24 @@
 # Status
 
-Last updated: splash-first AppImage and Tribal Arena, 2026-12-05.
+Last updated: hero-select carousel and a clean select bed, 2026-12-05.
+
+## 2026-12-05 — Hero-select carousel and a clean select bed
+
+- **Hero select is now a carousel.** The highlighted hero is a large card
+  (about 2.8x the side thumbnails), the rest shrink into one strip, and the
+  selected profile parchment gains the reclaimed height, so more ability text
+  is visible. Cards that cross the roster window are culled from drawing and
+  hit testing. Left/right arrows step the pick one hero at a time and the
+  strip follows the selection.
+- **Character-select audio.** The `select` slot pointed at
+  `.cache/music/audio/tribal_arena_select.wav`, but that file was missing, so
+  the client fell back to the oscillator synth for cache track 6:16. The track
+  is now rendered through the local OSRS bank into the expected WAV; the client
+  reports "now playing Tribal Arena" with no fallback warning. The rendered WAV
+  and cache MIDI stay under `.cache` and are not committed.
+- Checked: `cargo test -p rift-client` (272 passed), `cargo clippy
+  -p rift-client --all-targets -- -D warnings`, and 1280x720 / 1024x600
+  screenshots.
 
 ## 2026-12-05 — Splash-first AppImage, fast startup and Tribal Arena
 

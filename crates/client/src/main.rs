@@ -1535,6 +1535,7 @@ impl ApplicationHandler for App {
                             h,
                             self.mouse_pos,
                             &self.hero_select.visible_classes(),
+                            self.hero_select.selected_slot(),
                         );
                         if hero_select::leave_at(w, h, self.mouse_pos) {
                             self.back_to_menu();
@@ -4040,7 +4041,13 @@ impl App {
         self.hero_select.hover = if self.hero_select.is_locked() {
             None
         } else {
-            hero_select::card_at(w, h, self.mouse_pos, &self.hero_select.visible_classes())
+            hero_select::card_at(
+                w,
+                h,
+                self.mouse_pos,
+                &self.hero_select.visible_classes(),
+                self.hero_select.selected_slot(),
+            )
         };
         if self.hero_select.is_locked() {
             self.hero_select.tick_locked(dt);

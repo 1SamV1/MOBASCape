@@ -526,11 +526,15 @@ impl Hud {
             );
         }
 
-        // The roster grid.
+        // The roster carousel: the selected hero is much larger, the rest
+        // are compact thumbnails. It slides to keep the selected card in
+        // view as the arrow keys move through the roster.
         let roster = hero_select::roster_column(width, height);
         self.stone_frame(width, height, roster);
         let classes = select.visible_classes();
-        let (cards, _) = hero_select::roster_layout(width, height, &classes);
+        let view = hero_select::roster_content(width, height);
+        let (cards, _) =
+            hero_select::roster_layout(width, height, &classes, select.selected_slot());
         let mut roster_tip: Option<Tooltip> = None;
         for (slot, &(x, y, cw, ch)) in cards.iter().enumerate() {
             let Some(&index) = select.visible.get(slot) else {
@@ -539,6 +543,14 @@ impl Hud {
             let Some(champion) = select.champions.get(index) else {
                 continue;
             };
+            // Cards that cross the window are off the carousel.
+            if x < view.0
+                || y < view.1
+                || x + cw > view.0 + view.2 + 0.5
+                || y + ch > view.1 + view.3 + 0.5
+            {
+                continue;
+            }
             let selected = index == select.selected;
             let hovered = select.hover == Some(slot);
             let picked = select.is_picked(index);
@@ -550,6 +562,19 @@ impl Hud {
             } else {
                 [255, 255, 255]
             };
+            if selected {
+                // A soft gold bed reads the big card as the profile focus.
+                self.quad_alpha(
+                    width,
+                    height,
+                    x - 4.0,
+                    y - 4.0,
+                    side + 8.0,
+                    side + 8.0,
+                    [255, 214, 120],
+                    0.10,
+                );
+            }
             self.item_slot(width, height, (x, y, side, side), tint);
             if let Some(uv) = self.atlas.hero_uv(&champion.id) {
                 self.sprite(
@@ -565,7 +590,7 @@ impl Hud {
                 );
             }
             if selected {
-                self.rect_outline(width, height, x, y, side, side, 2.0, OSRS_YELLOW, 1.0);
+                self.rect_outline(width, height, x, y, side, side, 3.0, OSRS_YELLOW, 1.0);
             } else if hovered && !picked {
                 self.rect_outline(width, height, x, y, side, side, 1.0, [236, 226, 200], 0.9);
             }
@@ -589,11 +614,14 @@ impl Hud {
             }
             let chars = ((cw / 6.2) as usize).max(4);
             let name = clip_name(&champion.name, chars);
+            if hovered && !selected && name != champion.name {
+                roster_tip = Some(((x, y, cw, ch), vec![champion.name.clone()]));
+            }
             self.label_in(
                 width,
                 height,
                 (x - 4.0, y + side + 1.0, cw + 8.0, ch - side - 1.0),
-                "p11",
+                if selected { "p12" } else { "p11" },
                 1.0,
                 &name,
                 if dimmed {

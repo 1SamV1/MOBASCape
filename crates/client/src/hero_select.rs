@@ -529,6 +529,14 @@ impl HeroSelect {
         self.champions.get(self.selected)
     }
 
+    /// The selected champion's position in the filtered roster.
+    pub fn selected_slot(&self) -> usize {
+        self.visible
+            .iter()
+            .position(|&index| index == self.selected)
+            .unwrap_or(0)
+    }
+
     /// True when the highlighted hero may carry battle spells.
     pub fn selected_is_magic(&self) -> bool {
         self.selected_champion()
@@ -633,17 +641,18 @@ const TABS_H: f32 = 58.0;
 const BOTTOM_H: f32 = 92.0;
 /// Inner padding of a stone window (the border is 7px).
 const PAD: f32 = 14.0;
-/// Gap between roster cards.
-const CARD_GAP: f32 = 6.0;
-/// Widest a roster card grows.
-const CARD_MAX: f32 = 96.0;
+/// Gap between carousel cards.
+const CARD_GAP: f32 = 8.0;
 /// The name line under a roster portrait.
 pub const CARD_LABEL: f32 = 18.0;
-/// Named cards smaller than this give up their names for bigger portraits.
-const NAMELESS_BELOW: f32 = 40.0;
-/// The roster window takes this share of the centre column's free height;
-/// the parchment detail takes the rest.
-const ROSTER_SHARE: f32 = 0.38;
+/// Unselected cards are this fraction of the selected card's side.
+const SIDE_CARD: f32 = 0.36;
+/// The roster strip takes this share of the centre column's free height;
+/// the selected hero's parchment takes the rest.
+const ROSTER_SHARE: f32 = 0.30;
+/// Floor and ceiling on the roster strip's height.
+const ROSTER_MIN_H: f32 = 120.0;
+const ROSTER_MAX_H: f32 = 220.0;
 
 type Rect = (f32, f32, f32, f32);
 
@@ -708,7 +717,15 @@ pub fn tabs_rect(width: f32, height: f32) -> Rect {
 pub fn roster_column(width: f32, height: f32) -> Rect {
     let (x, y, w, h) = centre(width, height);
     let free = h - TABS_H - BOTTOM_H - GAP * 3.0;
-    (x, y + TABS_H + GAP, w, (free * ROSTER_SHARE).max(120.0))
+    let strip = (free * ROSTER_SHARE).clamp(ROSTER_MIN_H, ROSTER_MAX_H);
+    (x, y + TABS_H + GAP, w, strip)
+}
+
+/// The roster's inner strip, inside the stone frame's padding. Cards that
+/// cross this edge are off the carousel and are neither drawn nor clickable.
+pub fn roster_content(width: f32, height: f32) -> Rect {
+    let (x, y, w, h) = roster_column(width, height);
+    (x + PAD, y + PAD, w - PAD * 2.0, h - PAD * 2.0)
 }
 
 /// The parchment with the highlighted hero's art, stats and abilities.
@@ -910,66 +927,75 @@ pub fn filter_at(width: f32, height: f32, cursor: (f64, f64)) -> Option<usize> {
         .position(|&rect| point_in_rect(rect, cursor))
 }
 
-/// The roster: a card rectangle per visible slot, in one grid (the class
-/// order already groups them). The header list is kept for callers and is
+/// The roster: a horizontal carousel of hero cards. The selected card is
+/// much larger than the rest; the strip slides so it stays centred (or as
+/// close to the edge as the first/last card allows). Cards that cross the
+/// roster window are off-screen. The header list is kept for callers and is
 /// empty: the tabs filter by class instead.
 #[allow(clippy::type_complexity)]
-pub fn roster_layout(width: f32, height: f32, classes: &[&str]) -> (Vec<Rect>, Vec<(String, f32)>) {
-    let (rx, ry, rw, rh) = roster_column(width, height);
-    let inner_w = rw - PAD * 2.0;
-    let inner_h = rh - PAD * 2.0;
-    let count = classes.len().max(1);
-    // The column count that gives the largest cards that still fit every
-    // row in the window, with `label` px for the name under each portrait.
-    let fit = |label: f32| {
-        let mut best = (4usize, 0.0f32);
-        for columns in 4..=16usize {
-            let rows = count.div_ceil(columns);
-            let by_w = (inner_w - CARD_GAP * (columns as f32 - 1.0)) / columns as f32;
-            let by_h = (inner_h - CARD_GAP * (rows as f32 - 1.0)) / rows as f32 - label;
-            let size = by_w.min(by_h).min(CARD_MAX);
-            if size > best.1 + 0.5 {
-                best = (columns, size);
-            }
-        }
-        best
-    };
-    // Names cost a row of text per card row. On short windows that leaves
-    // thumbnail portraits, so the names go (the cursor shows them) and the
-    // portraits grow.
-    let named = fit(CARD_LABEL);
-    let nameless = fit(0.0);
-    let (best, label) = if named.1 < NAMELESS_BELOW && nameless.1 > named.1 {
-        (nameless, 0.0)
+pub fn roster_layout(
+    width: f32,
+    height: f32,
+    classes: &[&str],
+    selected: usize,
+) -> (Vec<Rect>, Vec<(String, f32)>) {
+    let view = roster_content(width, height);
+    let count = classes.len();
+    if count == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    let selected = selected.min(count - 1);
+    // The selected portrait takes the strip's height; the others are small
+    // thumbnails. Names share one baseline at the bottom of the strip.
+    let label = if view.3 >= 56.0 { CARD_LABEL } else { 0.0 };
+    let big = (view.3 - label).clamp(24.0, 176.0);
+    let small = (big * SIDE_CARD).clamp(20.0, 64.0).min(big);
+    let mut widths = vec![small; count];
+    widths[selected] = big;
+    let total = widths.iter().sum::<f32>() + CARD_GAP * (count as f32 - 1.0);
+    let selected_offset =
+        widths[..selected].iter().sum::<f32>() + CARD_GAP * selected as f32 + big * 0.5;
+    let mut x = if total <= view.2 {
+        view.0 + (view.2 - total) * 0.5
     } else {
-        (named, CARD_LABEL)
+        let centred = view.0 + view.2 * 0.5 - selected_offset;
+        centred.clamp(view.0 + view.2 - total, view.0)
     };
-    // The best size already fits; the floor only guards absurd windows.
-    let (columns, card_w) = (best.0, best.1.max(20.0));
-    let card_h = card_w + label;
-    let used = columns as f32 * card_w + CARD_GAP * (columns as f32 - 1.0);
-    let x0 = rx + PAD + ((inner_w - used) * 0.5).max(0.0);
-    let cards = (0..classes.len())
-        .map(|k| {
-            let column = k % columns;
-            let row = k / columns;
-            (
-                x0 + column as f32 * (card_w + CARD_GAP),
-                ry + PAD + row as f32 * (card_h + CARD_GAP),
-                card_w,
-                card_h,
-            )
+    let cards = widths
+        .iter()
+        .map(|&w| {
+            let h = w + label;
+            let rect = (x, view.1 + (view.3 - h).max(0.0), w, h);
+            x += w + CARD_GAP;
+            rect
         })
         .collect();
     (cards, Vec::new())
 }
 
-/// Which visible slot the cursor is over.
-pub fn card_at(width: f32, height: f32, cursor: (f64, f64), classes: &[&str]) -> Option<usize> {
-    roster_layout(width, height, classes)
+/// Which visible slot the cursor is over. Only cards fully inside the roster
+/// strip count, matching what is drawn.
+pub fn card_at(
+    width: f32,
+    height: f32,
+    cursor: (f64, f64),
+    classes: &[&str],
+    selected: usize,
+) -> Option<usize> {
+    let view = roster_content(width, height);
+    if !point_in_rect(view, cursor) {
+        return None;
+    }
+    roster_layout(width, height, classes, selected)
         .0
         .iter()
-        .position(|&rect| point_in_rect(rect, cursor))
+        .position(|&(x, y, w, h)| {
+            x >= view.0
+                && y >= view.1
+                && x + w <= view.0 + view.2 + 0.5
+                && y + h <= view.1 + view.3 + 0.5
+                && point_in_rect((x, y, w, h), cursor)
+        })
 }
 
 /// The timer under the title, centred in the title bar.
@@ -1153,37 +1179,85 @@ pub(crate) mod tests {
         heroes[3].class = "MELEE".to_string();
         let select = HeroSelect::new(heroes, 0, true);
         assert_eq!(select.visible, vec![1, 3, 2, 0]);
-        let (cards, headers) = roster_layout(1280.0, 720.0, &select.visible_classes());
+        let (cards, headers) = roster_layout(
+            1280.0,
+            720.0,
+            &select.visible_classes(),
+            select.selected_slot(),
+        );
         assert_eq!(cards.len(), 4);
-        // One grid in reading order; the class tabs replace the headers.
+        // One carousel, left to right; the class tabs replace the headers.
         assert!(headers.is_empty());
         for pair in cards.windows(2) {
             let (a, b) = (pair[0], pair[1]);
-            assert!(b.1 > a.1 || (b.1 == a.1 && b.0 > a.0));
+            assert!(b.0 > a.0);
+            assert!(
+                (a.1 + a.3 - b.1 - b.3).abs() < 0.01,
+                "names share a baseline"
+            );
         }
     }
 
     #[test]
-    fn sixteen_heroes_fit_the_roster_column() {
+    fn the_roster_is_a_centred_carousel() {
         let classes: Vec<&str> = std::iter::repeat_n("MELEE", 9)
             .chain(std::iter::repeat_n("RANGED", 3))
             .chain(std::iter::repeat_n("MAGIC", 4))
             .collect();
         for (w, h) in [(1024.0, 600.0), (1280.0, 720.0), (1920.0, 1080.0)] {
-            let (cx, cy, cw, ch) = roster_column(w, h);
-            let (cards, _) = roster_layout(w, h, &classes);
-            for &(x, y, cwid, chgt) in &cards {
-                assert!(x >= cx && x + cwid <= cx + cw + 0.5, "{w}x{h}");
-                assert!(y >= cy && y + chgt <= cy + ch + 0.5, "{w}x{h} y {y}");
+            let view = roster_content(w, h);
+            for selected in [0, 8, 15] {
+                let (cards, _) = roster_layout(w, h, &classes, selected);
+                assert_eq!(cards.len(), classes.len(), "{w}x{h}");
+                let big = cards[selected];
+                let small = cards[(selected + 1) % classes.len()];
+                assert!(
+                    big.2 >= small.2 * 2.0,
+                    "{w}x{h} selected {} vs side {}",
+                    big.2,
+                    small.2
+                );
+                assert!(
+                    big.0 >= view.0 - 0.5
+                        && big.0 + big.2 <= view.0 + view.2 + 0.5
+                        && big.1 >= view.1 - 0.5
+                        && big.1 + big.3 <= view.1 + view.3 + 0.5,
+                    "{w}x{h} selected card inside the strip"
+                );
+                if selected == 8 {
+                    // When the whole strip fits it is centred as a unit;
+                    // when it overflows, the selected card is the anchor.
+                    let last = cards.last().unwrap();
+                    let left_gap = cards[0].0 - view.0;
+                    let right_gap = view.0 + view.2 - (last.0 + last.2);
+                    if (left_gap - right_gap).abs() > 1.0 {
+                        let centre = big.0 + big.2 * 0.5;
+                        assert!(
+                            (centre - (view.0 + view.2 * 0.5)).abs() <= 1.0,
+                            "{w}x{h} selected card is centred"
+                        );
+                    }
+                }
+                // One row, no overlaps, names share a baseline.
+                for pair in cards.windows(2) {
+                    assert!(pair[1].0 >= pair[0].0 + pair[0].2 - 0.01);
+                    assert!((pair[0].1 + pair[0].3 - pair[1].1 - pair[1].3).abs() < 0.01);
+                }
+                // Only fully visible cards are clickable.
+                for (slot, &(x, y, cw, ch)) in cards.iter().enumerate() {
+                    let point = ((x + cw * 0.5) as f64, (y + ch * 0.5) as f64);
+                    let fully_visible = x >= view.0 - 0.5
+                        && y >= view.1 - 0.5
+                        && x + cw <= view.0 + view.2 + 0.5
+                        && y + ch <= view.1 + view.3 + 0.5;
+                    assert_eq!(
+                        card_at(w, h, point, &classes, selected),
+                        fully_visible.then_some(slot),
+                        "{w}x{h} slot {slot}"
+                    );
+                }
             }
         }
-        // 720p keeps the names; 1024x600 trades them for portraits at
-        // least as big as the named 720p ones would be there.
-        let (cards, _) = roster_layout(1280.0, 720.0, &classes);
-        assert_eq!(cards[0].3 - cards[0].2, CARD_LABEL);
-        let (cards, _) = roster_layout(1024.0, 600.0, &classes);
-        assert_eq!(cards[0].3, cards[0].2, "no name line");
-        assert!(cards[0].2 >= NAMELESS_BELOW, "portraits {}", cards[0].2);
     }
 
     #[test]
