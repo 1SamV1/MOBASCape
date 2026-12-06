@@ -245,6 +245,9 @@ The long-form arranger uses the section map instead of a fixed pop layout:
   deduplicated by harmonic identity rather than spelling;
 - synth bass, atmosphere/sci-fi FX, orchestral harp and sustained violins are
   mapped to their General MIDI programs (39, 99, 103, 46 and 40);
+- wind leads (flute, oboe, clarinet, recorder) sit an octave lower than the
+  bright bell register and are velocity-capped, so they blend with the strings
+  instead of overpowering them;
 - congas, ride bells, china cymbals and toms where the text names them;
 - timpani and low choir at the climax;
 - a quiet loop tail at the end when the description asks for a seamless loop.

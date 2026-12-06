@@ -2591,8 +2591,14 @@ fn arrange_melody(
                 .min(section_end - note_start)
                 .max(0.08);
             let accent = if note.strong { 4.0 } else { 0.0 };
-            let velocity =
-                (note.velocity as f32 + section.energy * 12.0 + accent).clamp(18.0, 120.0) as u8;
+            let phrase = match block {
+                0 => 0.95,
+                1 => 0.98,
+                _ => 1.0,
+            };
+            let dynamic = lead_velocity_scale(voice.program) * phrase;
+            let velocity = (note.velocity as f32 * dynamic + section.energy * 12.0 + accent)
+                .clamp(18.0, lead_velocity_cap(voice.program)) as u8;
             song.notes.push(Note {
                 start: note_start,
                 duration,
@@ -2885,12 +2891,29 @@ fn nearest_pitch_in(pitch: u8, choices: &[u8]) -> u8 {
         .unwrap_or(pitch)
 }
 
+fn lead_velocity_scale(program: u8) -> f32 {
+    if matches!(program, 68..=79) {
+        0.72
+    } else {
+        1.0
+    }
+}
+
+fn lead_velocity_cap(program: u8) -> f32 {
+    if matches!(program, 68..=79) {
+        78.0
+    } else {
+        120.0
+    }
+}
+
 fn melody_octave(voice: &Voice) -> i32 {
     match voice.program {
         60 | 42 => 3,
         57 => 4,
         0..=7 | 24..=31 => 4,
-        8..=15 | 40..=41 | 46 | 68 | 71 | 72..=79 => 5,
+        8..=15 | 40..=41 | 46 | 72 | 76..=79 => 5,
+        68 | 71 | 73..=75 => 4,
         _ => 4,
     }
 }
@@ -3083,6 +3106,29 @@ mod tests {
         assert!((a.song.bpm - 140.0).abs() < 0.01);
         assert!(a.song.notes.len() > 80, "{} notes", a.song.notes.len());
         assert!(a.song.bars() >= 15.9);
+    }
+
+    #[test]
+    fn wind_leads_are_tamed_and_lower() {
+        let flute = Voice {
+            name: "flute".into(),
+            program: 73,
+            channel: 0,
+            role: InstrumentRole::Lead,
+            percussion: None,
+        };
+        assert_eq!(melody_octave(&flute), 4);
+        assert!(lead_velocity_scale(73) < 0.8);
+        assert_eq!(lead_velocity_cap(73), 78.0);
+        let piano = Voice {
+            name: "piano".into(),
+            program: 0,
+            channel: 1,
+            role: InstrumentRole::Arp,
+            percussion: None,
+        };
+        assert_eq!(melody_octave(&piano), 4);
+        assert_eq!(lead_velocity_scale(0), 1.0);
     }
 
     #[test]
