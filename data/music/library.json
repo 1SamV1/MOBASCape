@@ -292,6 +292,72 @@
       "created": 1796466309
     },
     {
+      "id": "splendour",
+      "title": "Splendour",
+      "category": "osrs",
+      "bank": "osrs",
+      "kind": "midi",
+      "midi": "data/music/midi/splendour.mid",
+      "audio": ".cache/music/audio/splendour.wav",
+      "source": null,
+      "bpm": 120.0,
+      "key": "G major",
+      "duration": 223.85,
+      "tags": [
+        "triumphant",
+        "major",
+        "osrs",
+        "loop",
+        "long-form",
+        "arch-form",
+        "roman-numerals",
+        "pizzicato strings",
+        "strings",
+        "tubular bells",
+        "slow strings",
+        "synth bass",
+        "piano",
+        "atmosphere",
+        "drum kit"
+      ],
+      "prompt": "Splendour is a 148-bar waltz-time composition in 3/4 time at 120 BPM. Composed by Ian Taylor for the March 2004 RuneScape 2 launch, it blends classical harp and string waltz textures with shimmering early-2000s ambient synthesizers.\n\n1. Metadata & Technical Specs\n\n\u2022 Total Measures. 148\u2013149 bars (446 beats across 3 minutes and 43 seconds)\n\u2022 Tempo. 120 BPM (0.5 seconds per beat; 1.5 seconds per 3/4 measure)\n\u2022 Time Signature. 3/4 (Waltz meter)\n\u2022 Cache ID / Track #. Cache ID 77 | Track #113\n\u2022 Unlock Location. Taverley (shuffles with Horizon; originally unlocked near the Heroes' Guild / Chaos Temple)\n\n2. Key Signature & Harmonic Profile\n\n\u2022 Primary Key. G Major (1 sharp: F\u266f) / E Minor (relative minor), shifting smoothly into D Major and C Lydian colors during the synth/piano passages.\n\u2022 Harmonic Feel. Bright, regal, and pastoral. Unlike Book of Spells' dark Dorian tension, Splendour relies on diatonic major 7ths, sus2/sus4 arpeggios, and gentle pedal points to create an airy, elevated atmosphere fitting for the Druid/Heroes' Guild borderlands.\n\nCore Chord Progressions\n\n\u2022 Harp & Synth Intro / Main Waltz Theme. Anchored by an arpeggiated harp ostinato over a sustained synth bed.\n\t\u2022 Chords. G \u2013 D/F\u266f \u2013 Em7 \u2013 Cadd9 | Am7 \u2013 D7sus4 \u2013 D7 \u2013 G\n\t\u2022 Roman Numerals. I \u2013 V6 \u2013 vi7 \u2013 IVadd9 | ii7 \u2013 V7sus4 \u2013 V7 \u2013 I\n\u2022 Piano & Flute Lyrical Bridge. Shifts slightly reflective by leaning into the relative minor before cadencing brightly.\n\t\u2022 Chords. Em \u2013 Bm/D \u2013 Cmaj7 \u2013 G/B | Am7 \u2013 D \u2013 G\n\t\u2022 Roman Numerals. vi \u2013 iii6 \u2013 IVmaj7 \u2013 I6 | ii7 \u2013 V \u2013 I\n\n3. Structural Architecture (Episodic Waltz Form)\n\nRunning 3:43 in brisk 3/4 time gives the piece a spacious, unhurried 5-part layout built largely on 16-bar and 32-bar phrase blocks:\n\u2022 Section A: Harp & Atmosphere Intro (~24 bars | 0:00\u20130:36). Opens with high-register Orchestral Harp arpeggios layered over FX 4 (Atmosphere) and Slow Strings, establishing the 3/4 waltz pulse without drums.\n\u2022 Section B: Main String & Flute Theme (~32 bars | 0:36\u20131:24). String Ensemble 1, Flute, and Synth Bass 2 enter with the regal primary melody while Pizzicato Strings and light Standard Drum Kit accents reinforce the waltz feel.\n\u2022 Section C: Piano Solo & Bell Interlude (~36 bars | 1:24\u20132:18). The texture thins out. An Acoustic Grand Piano carries an expressive, flowing solo melody accented by Tubular Bells and FX 8 (Sci-Fi) shimmer effects.\n\u2022 Section B': Full Ensemble Reprise (~32 bars | 2:18\u20133:06). Returns to the main harp, flute, and string ensemble theme at full harmonic richness.\n\u2022 Section A': Harp & Violin Outro (~24 bars | 3:06\u20133:43). Strips back to the high-pitched harp arpeggios and sustained violins, decrescendoing into a clean fade-out for the loop.\n\n4. General MIDI Orchestration (11 Channels)\n\nIan Taylor uses 11 General MIDI patches in Splendour, balancing traditional chamber instruments with atmospheric synth textures:\n\nMusical Role\tGeneral MIDI Patches\tCompositional Function\nLead Voices\tAcoustic Grand Piano, Flute, String Ensemble 1\tCarries the lyrical waltz themes in high, bright registers.\nArpeggios & Rhythm\tOrchestral Harp, Pizzicato Strings\tDrives the 3/4 waltz accompaniment (boom-chick-chick feel).\nHarmonic Pads & FX\tString Ensemble 2 (Slow Strings), FX 4 (Atmosphere), FX 8 (Sci-Fi)\tCreates the signature early-2000s \"magical\" sheen around Taverley.\nLow End & Accents\tSynth Bass 2, Tubular Bells, Standard Drum Kit\tGrounds the root movement and punctuates major 16-bar phrase boundaries.",
+      "seed": 77,
+      "loops": true,
+      "sections": [
+        {
+          "name": "A - Harp & Atmosphere Intro",
+          "start": 0.0,
+          "end": 72.0,
+          "intensity": 0.45
+        },
+        {
+          "name": "B - Main String & Flute Theme",
+          "start": 72.0,
+          "end": 168.0,
+          "intensity": 0.72
+        },
+        {
+          "name": "C - Piano Solo & Bell Interlude",
+          "start": 168.0,
+          "end": 276.0,
+          "intensity": 0.72
+        },
+        {
+          "name": "B' - Full Ensemble Reprise",
+          "start": 276.0,
+          "end": 372.0,
+          "intensity": 0.62
+        },
+        {
+          "name": "A' - Harp & Violin Outro",
+          "start": 372.0,
+          "end": 447.0,
+          "intensity": 0.23000002
+        }
+      ],
+      "created": 1796523280
+    },
+    {
       "id": "tribal_arena_select",
       "title": "Tribal Arena",
       "category": "osrs",
