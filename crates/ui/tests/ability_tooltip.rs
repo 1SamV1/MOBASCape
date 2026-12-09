@@ -63,6 +63,7 @@ fn frog_q(upgrades: usize) -> AbilityTooltipState {
             .to_string(),
         rank: 2,
         max_rank: 4,
+        cost: 90,
         current: numbers("65", "850", "6.5s"),
         upgrades: rows
             .into_iter()

@@ -140,6 +140,50 @@ impl DrawList {
         });
     }
 
+    /// A filled circular sector: a pie wedge swept clockwise from twelve
+    /// o'clock, keeping `fraction` of the circle. Ability cooldowns use it
+    /// so the icon visibly empties as the slot comes back, the genre's
+    /// standard readiness read (Dota 2, League of Legends). Drawn as
+    /// one-pixel scanline spans, so it stays crisp at every whole scale and
+    /// needs no new vertex format.
+    pub fn wedge(&mut self, centre: (i32, i32), radius: i32, fraction: f32, colour: Colour) {
+        let fraction = fraction.clamp(0.0, 1.0);
+        if fraction <= 0.001 || radius <= 0 {
+            return;
+        }
+        let sweep = std::f32::consts::TAU * fraction;
+        let start = -std::f32::consts::FRAC_PI_2;
+        let r = radius as f32;
+        let clip = self.clip();
+        for row in -radius..radius {
+            let dy = row as f32 + 0.5;
+            let half = (r * r - dy * dy).max(0.0).sqrt();
+            if half <= 0.0 {
+                continue;
+            }
+            let y = centre.1 + row;
+            if y < clip.y || y >= clip.bottom() {
+                continue;
+            }
+            let first = (centre.0 as f32 - half).ceil() as i32;
+            let last = (centre.0 as f32 + half).floor() as i32;
+            let mut run: Option<i32> = None;
+            for x in first..=last {
+                let dx = x as f32 + 0.5 - centre.0 as f32;
+                let angle = dy.atan2(dx);
+                let delta = (angle - start).rem_euclid(std::f32::consts::TAU);
+                if delta <= sweep {
+                    run.get_or_insert(x);
+                } else if let Some(from) = run.take() {
+                    self.rect(Rect::new(from, y, x - from, 1), colour);
+                }
+            }
+            if let Some(from) = run {
+                self.rect(Rect::new(from, y, last + 1 - from, 1), colour);
+            }
+        }
+    }
+
     /// The edge of a rectangle, `thick` window pixels wide, inside it.
     pub fn outline(&mut self, rect: Rect, thick: i32, colour: Colour) {
         self.rect(Rect::new(rect.x, rect.y, rect.w, thick), colour);
@@ -445,6 +489,30 @@ mod tests {
         assert_eq!(vertices[1].uv, [x + w, y]);
         assert_eq!(vertices[2].uv, [x, y + h]);
         assert_eq!(vertices[3].uv, [x + w, y + h]);
+    }
+
+    #[test]
+    fn a_wedge_grows_with_the_cooldown_fraction() {
+        let theme = sprite_theme();
+        let mut none = DrawList::new((100, 100), 1, &theme.atlas);
+        none.wedge((50, 50), 20, 0.0, [1.0; 4]);
+        assert!(none.is_empty());
+
+        fn area(list: DrawList) -> f32 {
+            let (vertices, _) = list.finish();
+            vertices
+                .chunks_exact(4)
+                .map(|quad| (quad[1].pos[0] - quad[0].pos[0]) * (quad[2].pos[1] - quad[0].pos[1]))
+                .sum()
+        }
+
+        let mut half = DrawList::new((100, 100), 1, &theme.atlas);
+        half.wedge((50, 50), 20, 0.5, [1.0; 4]);
+        let mut full = DrawList::new((100, 100), 1, &theme.atlas);
+        full.wedge((50, 50), 20, 1.0, [1.0; 4]);
+
+        let (half, full) = (area(half), area(full));
+        assert!(half > 0.0 && full > half);
     }
 
     #[test]

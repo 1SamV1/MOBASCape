@@ -1,6 +1,30 @@
 # Status
 
-Last updated: hero-select carousel and a clean select bed, 2026-12-05.
+Last updated: Dota 2 ability and modifier readability pass, 2026-12-08.
+
+## 2026-12-08 — Dota 2 ability and modifier readability pass
+
+- **Mana is visible.** The assembled ability bar shows each learned slot's
+  cost in its top-right corner: blue when the pool can pay it, red over a
+  blue wash when it cannot. The hover tooltip prints `Mana N` beside the rank
+  line. The numbers come from `AnimatedScene::ability_cost`, which reads the
+  data-kit `cost` or the hand-kit constants the cast already spends.
+- **Cooldowns are radial.** The flat black cooldown rectangle is replaced by
+  a clockwise wedge that empties over the full cooldown (new
+  `DrawList::wedge`), matching the legacy HUD and the genre convention.
+- **Modifiers have a row.** Stun, silence, hex, root, disarm, Tele Block,
+  fear, taunt, slow, venom, mark, heal cut, duel, shield, haste, evasion,
+  untargetable and team buffs now draw under the ability bar as compact
+  chips with seconds left. Buffs have green borders, debuffs and control red.
+- **Mana is on the unit.** Hero plates draw a mana bar under health, and the
+  target panel adds one for champion targets, so an enemy's remaining spell
+  threat is visible before the fight.
+- Design notes and sources: [DOTA2_UI_PASS.md](DOTA2_UI_PASS.md). Tests:
+  `cargo test -p rift-ui -p rift-client` (33 UI unit, 18 ability-bar
+  integration, 280 client tests; all pass).
+- Still open from the audit: buyback status, enemy/ally mana on plates,
+  hover range rings, cast-denial alerts, wards/scan/glyph, denying,
+  attack-move/stop, and ultimate-readiness diamonds.
 
 ## 2026-12-05 — Hero-select carousel and a clean select bed
 

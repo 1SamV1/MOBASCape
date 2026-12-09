@@ -109,6 +109,9 @@ pub struct TargetState {
     pub description: String,
     pub health: u32,
     pub max_health: u32,
+    /// Mana for a champion target; zero hides the second bar.
+    pub mana: u32,
+    pub max_mana: u32,
     /// Up to eight figures, drawn two columns of four.
     pub stats: Vec<TargetStat>,
 }
@@ -434,6 +437,9 @@ pub struct UnitPlate {
     pub level: u8,
     pub health: u32,
     pub max_health: u32,
+    /// Mana for a champion plate; zero hides the second bar.
+    pub mana: u32,
+    pub max_mana: u32,
     pub blue: bool,
     /// Solid overhead-name colour. `None` falls back to the team colour.
     pub name_colour: Option<[u8; 3]>,
@@ -516,6 +522,19 @@ pub struct SpellSlot {
     pub usable: bool,
 }
 
+/// One active modifier on the local hero: a buff, a debuff or a piece of
+/// crowd control, with the seconds still to run. The ability bar draws these
+/// below its slots, green-bordered for buffs and red-bordered for debuffs,
+/// the way Dota 2's modifier row reads above the health bar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatusChip {
+    pub label: String,
+    /// Seconds left before the modifier expires.
+    pub seconds: f32,
+    /// Green border for a buff, red for a debuff or control.
+    pub positive: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AbilityState {
     pub health: u32,
@@ -525,6 +544,12 @@ pub struct AbilityState {
     pub level: u8,
     pub experience: u32,
     pub cooldowns: [f32; 4],
+    /// Full length of each cooldown, for the radial readiness sweep.
+    pub max_cooldowns: [f32; 4],
+    /// Mana each slot spends per cast, already rounded.
+    pub costs: [u32; 4],
+    /// Buffs, debuffs and control on the local hero, most urgent first.
+    pub statuses: Vec<StatusChip>,
     /// Theme sprite role for the champion portrait, when one is baked.
     pub portrait: Option<String>,
     /// Theme sprite roles for the Q, W, E and R icons, when baked.
@@ -551,6 +576,13 @@ pub struct AbilityState {
     pub aegis: Option<f32>,
 }
 
+impl AbilityState {
+    /// The hero can pay this slot's mana cost right now.
+    pub fn affordable(&self, slot: usize) -> bool {
+        self.resource >= self.costs.get(slot).copied().unwrap_or(0)
+    }
+}
+
 /// The ability tooltip shown over a hovered Q, W, E or R slot:
 /// "Name: summary", the rank, the numbers now, and every upgrade left.
 #[derive(Debug, Clone, PartialEq)]
@@ -561,6 +593,8 @@ pub struct AbilityTooltipState {
     pub summary: String,
     pub rank: u8,
     pub max_rank: u8,
+    /// Mana spent per cast, shown in blue on the rank line.
+    pub cost: u32,
     pub current: AbilityNumbers,
     /// Ranks still to come, next one first.
     pub upgrades: Vec<AbilityUpgrade>,

@@ -14,7 +14,7 @@ use rift_ui::hud::state::{
     CampState, ChatKind, ChatLine, DamageSource, DeathState, HeroMark, HitmarkKind, HitmarkState,
     InventoryItem, ItemLink, KillFeedEntry, LaneState, MapPoint, MinimapState, NexusState,
     ObjectivesState, OverheadState, PlateKind, ScoreState, ShopItem, ShopState, SpellSlot,
-    StructureMark, TargetStat, TargetState, TooltipState, UnitPlate, VisionMask,
+    StatusChip, StructureMark, TargetStat, TargetState, TooltipState, UnitPlate, VisionMask,
 };
 
 /// The Tab scoreboard: every hero in the match, blue then red, the player
@@ -684,6 +684,8 @@ pub fn target(animated: &AnimatedScene, selected: Option<usize>) -> Option<Targe
         description: description.to_string(),
         health: count(unit.health),
         max_health: count(unit.max_health),
+        mana: count(unit.mana),
+        max_mana: count(unit.max_mana),
         stats: vec![
             stat("Attack", format!("{:.0}", unit.attack_damage)),
             stat(
@@ -1049,6 +1051,8 @@ pub fn plate(frame: &UnitFrame) -> Option<UnitPlate> {
         level: frame.level.clamp(0, u8::MAX as u32) as u8,
         health: count(frame.health),
         max_health: count(frame.max_health),
+        mana: count(frame.mana),
+        max_mana: count(frame.max_mana),
         blue: frame.team == 0,
         name_colour: Some(frame.name_color),
         pk: frame.pk,
@@ -1116,6 +1120,7 @@ pub fn ability(player: &PlayerHud) -> AbilityState {
     );
     state.portrait = Some("portrait.self".to_string());
     state.icons = std::array::from_fn(|n| Some(ability_icon_role(&player.champion_name, n)));
+    state.max_cooldowns = player.cooldown_maxima.map(|seconds| seconds.max(0.0));
     state.spells = std::array::from_fn(|n| spell_slot(&player.spells[n]));
     state.scroll = spell_slot(&player.scroll);
     state.aegis = player.aegis;
@@ -1169,6 +1174,9 @@ pub fn ability_from(
             0
         },
         cooldowns: cooldowns.map(|seconds| seconds.max(0.0)),
+        max_cooldowns: [0.0; 4],
+        costs: [0; 4],
+        statuses: Vec::new(),
         portrait: None,
         icons: Default::default(),
         ranks: [0; 4],
@@ -1188,6 +1196,8 @@ pub fn ability_ranks(state: &mut AbilityState, animated: &AnimatedScene) {
     state.ranks = animated.ability_ranks();
     state.max_ranks = std::array::from_fn(|slot| animated.max_rank(slot));
     state.upgradable = std::array::from_fn(|slot| animated.can_upgrade(slot));
+    state.costs = animated.ability_costs();
+    state.statuses = status_chips(animated);
     state.talent_pick = animated.open_talent_tier().map(|tier| {
         let names = animated.player_ability_names();
         let pair = &animated.player_talents()[tier];
@@ -1198,6 +1208,55 @@ pub fn ability_ranks(state: &mut AbilityState, animated: &AnimatedScene) {
         .kit_charging()
         .map(|(slot, held, full)| (slot, held / full));
     state.time = animated.hud_time;
+}
+
+/// The local hero's active modifiers, ordered most disabling first, then
+/// team buffs. The ability bar draws them as a Dota-style modifier row with
+/// the seconds left, so a stun, silence or slow is readable without hunting
+/// for the unit's animation.
+fn status_chips(animated: &AnimatedScene) -> Vec<StatusChip> {
+    let Some(unit) = animated.units.get(animated.player_index) else {
+        return Vec::new();
+    };
+    let mut chips = Vec::new();
+    let mut push = |label: &str, seconds: f32, positive: bool| {
+        if seconds > 0.05 && chips.len() < 10 {
+            chips.push(StatusChip {
+                label: label.to_string(),
+                seconds,
+                positive,
+            });
+        }
+    };
+    // Control first: the effects that take the keyboard away.
+    push("STUN", unit.stun_timer, false);
+    push("SILENCED", unit.cc.silence_timer, false);
+    push("HEXED", unit.cc.hex_timer, false);
+    push("ROOTED", unit.cc.root_timer, false);
+    push("DISARMED", unit.cc.disarm_timer, false);
+    push("TELE BLOCK", unit.cc.no_mobility_timer, false);
+    push("FEARED", unit.cc.fear_timer, false);
+    push("TAUNTED", unit.cc.taunt_timer, false);
+    if unit.cc.slow_timer > 0.05 {
+        push(
+            &format!("SLOW {}%", (unit.cc.slow_pct * 100.0).round() as i32),
+            unit.cc.slow_timer,
+            false,
+        );
+    }
+    push("VENOM", unit.venom_timer, false);
+    push("MARKED", unit.cc.mark_timer, false);
+    push("HEAL CUT", unit.cc.heal_cut_timer, false);
+    push("DUEL", unit.cc.duel_timer, true);
+    // Then personal buffs and timed defences.
+    push("SHIELD", unit.shield_timer, true);
+    push("HASTE", unit.attack_speed_timer, true);
+    push("EVASION", unit.cc.evasion_timer, true);
+    push("UNTOUCHABLE", unit.cc.untargetable_timer, true);
+    for (seconds, buff) in animated.team_buff_list(unit.team) {
+        push(&buff.name().to_uppercase(), seconds, true);
+    }
+    chips
 }
 
 /// The tooltip for a hovered battle spell (0 for D, 1 for F) or the
@@ -1293,6 +1352,7 @@ pub fn ability_tooltip(
         summary: info.description.clone(),
         rank,
         max_rank,
+        cost: animated.ability_cost(slot).round().max(0.0) as u32,
         current: numbers(rank),
         upgrades,
         note: info
@@ -1515,6 +1575,14 @@ mod tests {
         assert_eq!(bar.level, 7);
         assert_eq!(bar.experience, 62);
         assert_eq!(bar.cooldowns, [1.2, 0.0, 3.9, 20.0]);
+        // The slot affordance reads the same pool the cast checks: 117 mana
+        // pays 25 and 80 but not 200.
+        let mut bar = bar;
+        bar.costs = [25, 200, 0, 80];
+        assert!(bar.affordable(0));
+        assert!(!bar.affordable(1));
+        assert!(bar.affordable(2));
+        assert!(bar.affordable(3));
 
         // A stale health value cannot exceed its maximum.
         let bar = ability_from(900.0, 730.0, 0.0, 260.0, 300, 0.0, 0.0, [0.0; 4]);

@@ -54,6 +54,11 @@ pub fn draw(theme: &Theme, list: &mut DrawList, plates: &[UnitPlate]) {
     let team_red = theme.colour("text.team.red");
     let health = theme.colour("bar.health");
     let enemy = theme.colour("bar.enemy");
+    let mana = if theme.has_colour("bar.resource") {
+        theme.colour("bar.resource")
+    } else {
+        team_blue
+    };
     let tag_colour = if theme.has_colour("text.overhead.tag") {
         theme.colour("text.overhead.tag")
     } else {
@@ -73,9 +78,21 @@ pub fn draw(theme: &Theme, list: &mut DrawList, plates: &[UnitPlate]) {
         match plate.kind {
             PlateKind::Hero => {
                 let left = x - 47 * s;
-                let bar = Rect::new(left + 14 * s, y - 12 * s, 80 * s, 8 * s);
+                let bar = Rect::new(left + 14 * s, y - 12 * s, 80 * s, 6 * s);
                 let fill = if plate.blue { health } else { enemy };
                 draw_bar(list, bar, plate, fill, back);
+                // Dota 2 keeps mana under the health bar so an enemy's
+                // remaining spells are part of the read, not a secret.
+                if plate.max_mana > 0 {
+                    draw_bar_value(
+                        list,
+                        Rect::new(bar.x, y - 5 * s, bar.w, 3 * s),
+                        plate.mana,
+                        plate.max_mana,
+                        mana,
+                        back,
+                    );
+                }
 
                 // Level chip rides to the right of the bar.
                 let level_box = Rect::new(left + 96 * s, y - 14 * s, 12 * s, 12 * s);
@@ -163,11 +180,22 @@ fn draw_skull(theme: &Theme, list: &mut DrawList, x: i32, y: i32, s: i32) {
 }
 
 fn draw_bar(list: &mut DrawList, bar: Rect, plate: &UnitPlate, fill: Colour, back: Colour) {
+    draw_bar_value(list, bar, plate.health, plate.max_health, fill, back);
+}
+
+fn draw_bar_value(
+    list: &mut DrawList,
+    bar: Rect,
+    value: u32,
+    max: u32,
+    fill: Colour,
+    back: Colour,
+) {
     list.rect(bar, back);
-    let fraction = if plate.max_health == 0 {
+    let fraction = if max == 0 {
         0.0
     } else {
-        (plate.health as f32 / plate.max_health as f32).clamp(0.0, 1.0)
+        (value as f32 / max as f32).clamp(0.0, 1.0)
     };
     list.rect(
         Rect::new(bar.x, bar.y, (bar.w as f32 * fraction) as i32, bar.h),

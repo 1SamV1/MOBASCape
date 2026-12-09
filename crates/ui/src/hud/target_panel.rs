@@ -29,6 +29,11 @@ pub fn draw(theme: &Theme, list: &mut DrawList, area: Rect, target: &TargetState
     let kind = theme.colour("announcement");
     let health = theme.colour("bar.health");
     let back = theme.colour("bar.back");
+    let mana = if theme.has_colour("bar.resource") {
+        theme.colour("bar.resource")
+    } else {
+        theme.colour("text.team.blue")
+    };
     let team = if target.blue {
         theme.colour("text.team.blue")
     } else {
@@ -100,6 +105,17 @@ pub fn draw(theme: &Theme, list: &mut DrawList, area: Rect, target: &TargetState
             bar.x + (bar.w - width) / 2,
             bar.y + (bar.h + font.ascent * s) / 2,
             text,
+        );
+    }
+    // Dota 2's selected-unit panel pairs health with mana; the second bar
+    // makes an enemy caster's remaining threat part of the target read.
+    if target.max_mana > 0 {
+        let bar = Rect::new(area.x + 76 * s, area.y + 51 * s, 240 * s, 6 * s);
+        list.rect(bar, back);
+        let fraction = (target.mana as f32 / target.max_mana as f32).clamp(0.0, 1.0);
+        list.rect(
+            Rect::new(bar.x, bar.y, (bar.w as f32 * fraction) as i32, bar.h),
+            mana,
         );
     }
 

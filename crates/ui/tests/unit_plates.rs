@@ -51,6 +51,7 @@ fn theme() -> Theme {
         "text.team.red",
         "bar.health",
         "bar.enemy",
+        "bar.resource",
         "bar.back",
     ] {
         builder.colour(role, [1.0; 4]);
@@ -66,6 +67,8 @@ fn plate(at: (i32, i32), kind: PlateKind) -> UnitPlate {
         level: 7,
         health: 438,
         max_health: 730,
+        mana: 176,
+        max_mana: 260,
         blue: true,
         name_colour: None,
         pk: false,

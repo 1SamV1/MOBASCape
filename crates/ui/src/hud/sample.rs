@@ -113,6 +113,9 @@ fn base() -> HudState {
             level: 7,
             experience: 62,
             cooldowns: [0.0, 3.2, 0.0, 18.5],
+            max_cooldowns: [5.0, 8.0, 12.0, 45.0],
+            costs: [25, 50, 40, 80],
+            statuses: Vec::new(),
             portrait: None,
             icons: Default::default(),
             ranks: [3, 2, 1, 1],
@@ -321,6 +324,8 @@ fn base() -> HudState {
             description: "Outer tower - fires on enemy minions.".to_string(),
             health: 620,
             max_health: 1000,
+            mana: 0,
+            max_mana: 0,
             stats: vec![
                 TargetStat {
                     label: "Attack".to_string(),
@@ -614,6 +619,8 @@ fn plate(
         level,
         health,
         max_health,
+        mana: 0,
+        max_mana: 0,
         blue,
         name_colour: None,
         pk: false,

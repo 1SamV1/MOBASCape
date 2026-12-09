@@ -55,6 +55,7 @@ fn theme() -> Theme {
         "text.team.red",
         "announcement",
         "bar.health",
+        "bar.resource",
         "bar.back",
     ] {
         builder.colour(role, [1.0; 4]);

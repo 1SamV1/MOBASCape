@@ -103,6 +103,11 @@ pub fn draw(theme: &Theme, list: &mut DrawList, tip: &AbilityTooltipState) {
     let orange = theme.colour("text.title");
     let white = theme.colour("text");
     let quiet = theme.colour("text.quiet");
+    let mana = if theme.has_colour("bar.resource") {
+        theme.colour("bar.resource")
+    } else {
+        white
+    };
     let gold: Colour = [1.0, 0.82, 0.30, 1.0];
     let x = area.x + PADDING * s;
     let mut cursor = PADDING;
@@ -138,7 +143,16 @@ pub fn draw(theme: &Theme, list: &mut DrawList, tip: &AbilityTooltipState) {
     cursor += GAP;
     if let Some(font) = bold {
         let words = format!("{}   Rank {} / {}", tip.key, tip.rank, tip.max_rank);
-        list.text(font, &words, x, baseline(cursor, font), orange);
+        let width = list.text(font, &words, x, baseline(cursor, font), orange);
+        if tip.cost > 0 {
+            list.text(
+                font,
+                &format!("Mana {}", tip.cost),
+                x + width + 10 * s,
+                baseline(cursor, font),
+                mana,
+            );
+        }
         let pip_w = 10;
         let gap = 3;
         let count = tip.max_rank.max(1) as i32;

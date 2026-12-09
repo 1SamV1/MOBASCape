@@ -131,6 +131,29 @@ impl AnimatedScene {
         self.ability_ranks
     }
 
+    /// The mana a cast of `slot` spends. Data-driven kits carry the cost in
+    /// their ability entry; the four hand-written kits keep the constants
+    /// their cast functions already spend. The bar and the tooltip read this
+    /// one source, so the number shown is the number the cast checks.
+    pub fn ability_cost(&self, slot: usize) -> f32 {
+        if slot >= 4 {
+            return 0.0;
+        }
+        if let Some(kit) = self.kit.as_ref() {
+            return kit.abilities.get(slot).map_or(0.0, |ability| ability.cost);
+        }
+        match self.champion_id.as_str() {
+            "monkey" => crate::animated::awowogei::COSTS[slot],
+            "ranger" => [30.0, 50.0, 25.0, 80.0][slot],
+            _ => [25.0, 30.0, 40.0, 80.0][slot],
+        }
+    }
+
+    /// The same cost, rounded for the interface.
+    pub fn ability_costs(&self) -> [u32; 4] {
+        std::array::from_fn(|slot| self.ability_cost(slot).round().max(0.0) as u32)
+    }
+
     /// Ranks this slot has: the authored count, or the usual 4 / 3.
     pub fn max_rank(&self, slot: usize) -> u8 {
         match self.ability_info(slot).map(|info| info.ranks.len()) {

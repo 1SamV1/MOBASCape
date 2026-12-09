@@ -7,7 +7,7 @@
 
 use crate::Colour;
 use crate::draw::{DrawList, Rect};
-use crate::hud::state::{AbilityState, SpellSlot};
+use crate::hud::state::{AbilityState, SpellSlot, StatusChip};
 use crate::theme::Theme;
 
 /// The component's size at the interface's own scale.
@@ -101,6 +101,11 @@ pub fn draw(theme: &Theme, list: &mut DrawList, area: Rect, state: &AbilityState
     let health = theme.colour("bar.health");
     let resource = theme.colour("bar.resource");
     let back = theme.colour("bar.back");
+    let warning = if theme.has_colour("death") {
+        theme.colour("death")
+    } else {
+        [1.0, 0.30, 0.25, 1.0]
+    };
     let at = |x: i32, y: i32| (area.x + x * s, area.y + y * s);
     let slot_font = theme.font("font.bold").or_else(|| theme.font("font.body"));
     let small = theme.font("font.small").or(slot_font);
@@ -189,7 +194,20 @@ pub fn draw(theme: &Theme, list: &mut DrawList, area: Rect, state: &AbilityState
         let cooldown = state.cooldowns.get(n).copied().unwrap_or(0.0);
         if cooldown > 0.0 {
             let (ox, oy) = at(x, 10);
-            list.rect(Rect::new(ox, oy, 40 * s, 40 * s), [0.0, 0.0, 0.0, 0.48]);
+            // A radial sweep empties as the slot comes back, so the player
+            // can read readiness at a glance; the seconds stay centred.
+            let full = state.max_cooldowns.get(n).copied().unwrap_or(0.0);
+            let fraction = if full > 0.0 {
+                (cooldown / full).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            list.wedge(
+                (ox + 20 * s, oy + 20 * s),
+                20 * s,
+                fraction,
+                [0.0, 0.0, 0.0, 0.62],
+            );
             if let Some(font) = slot_font {
                 let secs = cooldown.ceil().to_string();
                 let width = font.width(&secs) * s;
@@ -236,6 +254,38 @@ pub fn draw(theme: &Theme, list: &mut DrawList, area: Rect, state: &AbilityState
                     );
                 }
                 list.text(font, label, kx, ky + font.ascent * s, letter);
+            }
+        }
+        // Mana cost in the top-right corner, blue when the pool can pay it
+        // and red with a blue wash when it cannot. Dota 2 makes an
+        // unaffordable ability read before the cast is attempted; the cost
+        // itself stays visible so the player can plan the next spell.
+        let rank_now = state.ranks.get(n).copied().unwrap_or(0);
+        let cost = state.costs.get(n).copied().unwrap_or(0);
+        if rank_now > 0 && cost > 0 {
+            let affordable = state.affordable(n);
+            if !affordable {
+                let (ox, oy) = at(x, 10);
+                list.rect(Rect::new(ox, oy, 40 * s, 40 * s), [0.02, 0.10, 0.32, 0.36]);
+            }
+            if let Some(font) = small {
+                let label = cost.to_string();
+                let width = font.width(&label) * s;
+                let (right, top) = at(x + 37, 10 + 2);
+                let badge = Rect::new(
+                    right - width - 2 * s,
+                    top,
+                    width + 3 * s,
+                    font.ascent * s + 2 * s,
+                );
+                list.rect(badge, [0.0, 0.0, 0.0, 0.55]);
+                list.text(
+                    font,
+                    &label,
+                    badge.x + s,
+                    badge.y + font.ascent * s,
+                    if affordable { resource } else { warning },
+                );
             }
         }
         // Rank pips under the slot: gold for each rank learned.
@@ -319,6 +369,11 @@ pub fn draw(theme: &Theme, list: &mut DrawList, area: Rect, state: &AbilityState
     }
 
     list.pop_clip();
+
+    // Modifier row under the bar: buffs and debuffs with their time left.
+    // The bar sits 18 interface pixels above the window's bottom edge, so a
+    // 12-pixel chip row fits at every whole scale without covering play.
+    draw_statuses(theme, list, area, &state.statuses, s);
 
     // The Aegis is a personal objective: a gold chip above the portrait with
     // the cache shield and the seconds left.
@@ -464,6 +519,51 @@ fn draw_plus(list: &mut DrawList, rect: Rect, s: i32, pulse: f32) {
     let (cx, cy) = (rect.x + rect.w / 2, rect.y + rect.h / 2);
     list.rect(Rect::new(cx - 5 * s, cy - s, 10 * s, 2 * s), ink);
     list.rect(Rect::new(cx - s, cy - 5 * s, 2 * s, 10 * s), ink);
+}
+
+/// The modifier row: one chip per active buff, debuff or control effect,
+/// with its remaining seconds. Buffs carry a green edge and debuffs a red
+/// one, matching Dota 2's buff/debuff border language. Chips that do not fit
+/// are left off; the most disabling effects are listed first.
+fn draw_statuses(theme: &Theme, list: &mut DrawList, area: Rect, statuses: &[StatusChip], s: i32) {
+    if statuses.is_empty() {
+        return;
+    }
+    let Some(font) = theme.font("font.small") else {
+        return;
+    };
+    let good = [0.35, 0.95, 0.45, 0.95];
+    let bad = [1.0, 0.32, 0.26, 0.95];
+    let y = area.bottom() + 2 * s;
+    let height = 12 * s;
+    let gap = 3 * s;
+    let mut x = area.x;
+    for chip in statuses.iter().take(10) {
+        let label = if chip.seconds > 0.05 {
+            format!("{} {}", chip.label, (chip.seconds * 10.0).ceil() / 10.0)
+        } else {
+            chip.label.clone()
+        };
+        let width = font.width(&label) * s + 6 * s;
+        if x + width > area.right() {
+            break;
+        }
+        let rect = Rect::new(x, y, width, height);
+        list.rect(rect, [0.02, 0.02, 0.03, 0.86]);
+        list.outline(rect, s.max(1), if chip.positive { good } else { bad });
+        list.text(
+            font,
+            &label,
+            x + 3 * s,
+            y + (height + font.ascent * s) / 2,
+            if chip.positive {
+                [0.82, 1.0, 0.84, 1.0]
+            } else {
+                [1.0, 0.86, 0.82, 1.0]
+            },
+        );
+        x += width + gap;
+    }
 }
 
 /// One battle spell or scroll slot, `side` window pixels square at `at`.

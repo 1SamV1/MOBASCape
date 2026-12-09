@@ -4,6 +4,7 @@
 
 use rift_ui::atlas::Image;
 use rift_ui::draw::{DrawList, Rect};
+use rift_ui::hud::state::StatusChip;
 use rift_ui::hud::{ability_bar, sample};
 use rift_ui::raster;
 use rift_ui::theme::{GlyphSource, Theme, ThemeBuilder};
@@ -99,6 +100,63 @@ fn nothing_is_drawn_outside_the_rectangle() {
             }
         }
     }
+}
+
+#[test]
+fn active_statuses_draw_a_modifier_row_under_the_bar() {
+    let theme = theme();
+    let mut state = sample::state();
+    state.ability.statuses = vec![
+        StatusChip {
+            label: "STUN".to_string(),
+            seconds: 1.2,
+            positive: false,
+        },
+        StatusChip {
+            label: "MIGHT".to_string(),
+            seconds: 42.0,
+            positive: true,
+        },
+    ];
+    let area = Rect::new(20, 20, ability_bar::SIZE.0, ability_bar::SIZE.1);
+    let mut list = DrawList::new((800, 220), 1, &theme.atlas);
+    ability_bar::draw(&theme, &mut list, area, &state.ability);
+    let (vertices, indices) = list.finish();
+    assert!(!vertices.is_empty() && indices.len() % 6 == 0);
+    // The chips live below the bar's own rectangle.
+    assert!(vertices.iter().any(|v| v.pos[1] > area.bottom() as f32));
+}
+
+#[test]
+fn an_unlearned_slot_hides_its_mana_cost() {
+    let theme = theme();
+    let mut state = sample::state();
+    state.ability.ranks = [2, 1, 0, 1];
+    state.ability.costs = [40, 50, 40, 100];
+    state.ability.resource = 1000;
+    let area = Rect::new(0, 0, ability_bar::SIZE.0, ability_bar::SIZE.1);
+    let mut list = DrawList::new((800, 200), 1, &theme.atlas);
+    ability_bar::draw(&theme, &mut list, area, &state.ability);
+
+    // The E slot's top-right cost badge would sit around x 203-216, y 12-22.
+    // The only cyan there would be a cost number; the hotkey and icon are
+    // white/black. A learned slot keeps its cost visible.
+    let cyan = [0.0, 0.8, 1.0, 1.0];
+    let cost_vertices = |vertices: &[rift_ui::draw::Vertex], slot: i32| {
+        let left = 92 + slot * 42 + 24;
+        let top = 10;
+        vertices.iter().any(|vertex| {
+            vertex.pos[0] >= left as f32
+                && vertex.pos[0] <= (left + 16) as f32
+                && vertex.pos[1] >= top as f32
+                && vertex.pos[1] <= (top + 14) as f32
+                && vertex.colour == cyan
+        })
+    };
+
+    let (vertices, _) = list.finish();
+    assert!(!cost_vertices(&vertices, 2));
+    assert!(cost_vertices(&vertices, 0));
 }
 
 #[test]
